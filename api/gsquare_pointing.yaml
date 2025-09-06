@@ -1,0 +1,124 @@
+title: "Property Pre-Sales Call — SOP & Quality Rubric"
+total_points: 100
+
+criteria:
+  - id: opening_greeting
+    name: "Opening & Greeting"
+    description: "Professional greeting, brand intro, confirm prospect name; friendly tone."
+    max_points: 7
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Clear brand intro + friendly tone", "Confirms name & availability"] }
+      - { label: "Good",      points: 3, descriptors: ["Greets & introduces; tone mostly friendly"] }
+      - { label: "Partial",   points: 2, descriptors: ["Either greeting or intro missing; tone neutral"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Rushed/informal opening; weak rapport"] }
+      - { label: "Missing",   points: 0, descriptors: ["No proper greeting/intro"] }
+
+  - id: identity_consent
+    name: "Identity & Permission"
+    description: "Verifies who they’re speaking to and asks permission to proceed."
+    max_points: 7
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Verifies identity AND asks permission"] }
+      - { label: "Good",      points: 3, descriptors: ["Verifies identity OR permission clearly"] }
+      - { label: "Partial",   points: 2, descriptors: ["Implicit permission; identity weakly confirmed"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Rushed; little regard for permission"] }
+      - { label: "Missing",   points: 0, descriptors: ["No verification or permission"] }
+
+  - id: needs_budget
+    name: "Discovery — Needs & Budget"
+    description: "Uncovers purpose, key needs, budget range, and financing readiness."
+    max_points: 11
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Covers purpose, needs, budget, financing"] }
+      - { label: "Good",      points: 3, descriptors: ["Covers most items (needs + budget)"] }
+      - { label: "Partial",   points: 2, descriptors: ["Some needs; budget unclear"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Shallow probing; guesses needs"] }
+      - { label: "Missing",   points: 0, descriptors: ["No meaningful discovery"] }
+
+  - id: location_fit
+    name: "Fit — Location & Project Match"
+    description: "Validates preferred locations/commute and maps to suitable projects with rationale."
+    max_points: 9
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Matches needs to specific project(s) with rationale"] }
+      - { label: "Good",      points: 3, descriptors: ["Relevant options with some reasoning"] }
+      - { label: "Partial",   points: 2, descriptors: ["Options mentioned; weak rationale"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Vague suggestions"] }
+      - { label: "Missing",   points: 0, descriptors: ["No matching effort"] }
+
+  - id: timeline_urgency
+    name: "Timeline & Urgency"
+    description: "Identifies timeline, stakeholders, and visit availability."
+    max_points: 8
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Clear timeline + stakeholders + visit readiness"] }
+      - { label: "Good",      points: 3, descriptors: ["Timeline captured; moderate clarity"] }
+      - { label: "Partial",   points: 2, descriptors: ["Vague timing; no stakeholders"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Scattered questions; no synthesis"] }
+      - { label: "Missing",   points: 0, descriptors: ["Not addressed"] }
+
+  - id: objection_handling
+    name: "Objection Handling"
+    description: "Acknowledges objections, responds with facts, and checks resolution."
+    max_points: 11
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Listens, acknowledges, specific evidence; confirms resolution"] }
+      - { label: "Good",      points: 3, descriptors: ["Addresses most objections reasonably"] }
+      - { label: "Partial",   points: 2, descriptors: ["Superficial responses; moves on quickly"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Deflects; becomes pushy"] }
+      - { label: "Missing",   points: 0, descriptors: ["Ignores objections"] }
+
+  - id: value_prop
+    name: "Value Proposition & Differentiators"
+    description: "Articulates credible, verifiable differentiators relevant to the prospect."
+    max_points: 8
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Clear, verifiable differentiators; tailored"] }
+      - { label: "Good",      points: 3, descriptors: ["Differentiators stated; partly tailored"] }
+      - { label: "Partial",   points: 2, descriptors: ["Generic claims; minimal relevance"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Boilerplate benefits only"] }
+      - { label: "Missing",   points: 0, descriptors: ["No value articulation"] }
+
+  - id: next_steps_cta
+    name: "Next Steps & CTA"
+    description: "Concrete ask (site visit, brochure, meeting) with time options and confirmation."
+    max_points: 14
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Specific ask + 2–3 time options + confirmation + recap"] }
+      - { label: "Good",      points: 3, descriptors: ["Clear ask with a time window"] }
+      - { label: "Partial",   points: 2, descriptors: ["Vague next step; no scheduling"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Suggests follow-up without details"] }
+      - { label: "Missing",   points: 0, descriptors: ["No next step"] }
+
+  - id: professionalism_tone
+    name: "Professionalism, Empathy & Tone"
+    description: "Polite, patient, empathetic, balanced talk-time; avoids interruptions and jargon."
+    max_points: 9
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Consistently empathetic; balanced talk-time; no interruptions"] }
+      - { label: "Good",      points: 3, descriptors: ["Generally professional; minor lapses"] }
+      - { label: "Partial",   points: 2, descriptors: ["Mixed tone; some interruptions"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Impatient or hard-sell"] }
+      - { label: "Missing",   points: 0, descriptors: ["Rude/inappropriate tone"] }
+
+  - id: accuracy_compliance
+    name: "Accuracy & Compliance"
+    description: "No misleading claims; approvals stated factually; honors do-not-call/callback."
+    max_points: 9
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Accurate, compliant, transparent"] }
+      - { label: "Good",      points: 3, descriptors: ["Minor ambiguities; no material errors"] }
+      - { label: "Partial",   points: 2, descriptors: ["Some vague or risky phrasing"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Dubious claims; pressure tactics"] }
+      - { label: "Missing",   points: 0, descriptors: ["Clear non-compliance"] }
+
+  - id: summary_recap
+    name: "Recap of Key Details"
+    description: "Summarizes needs, options, objections handled, and agreed next step before closing."
+    max_points: 7
+    levels:
+      - { label: "Excellent", points: 4, descriptors: ["Crisp recap of needs, options, objections, next step"] }
+      - { label: "Good",      points: 3, descriptors: ["Recap covers most items"] }
+      - { label: "Partial",   points: 2, descriptors: ["Brief recap; misses key items"] }
+      - { label: "Minimal",   points: 1, descriptors: ["Token closing remarks"] }
+      - { label: "Missing",   points: 0, descriptors: ["No recap"] }
