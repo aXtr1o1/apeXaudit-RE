@@ -18,7 +18,7 @@ function App() {
   const [stage, setStage] = React.useState('idle') // idle | uploading | processing | done
   const [uploadPct, setUploadPct] = React.useState(0)
   const [error, setError] = React.useState('')
-  const [selected, setSelected] = React.useState(null)
+  const [isRubricOpen, setIsRubricOpen] = React.useState(false)
 
   // Deal info state and review/deals
   const [dealId, setDealId] = React.useState('')
@@ -42,11 +42,14 @@ function App() {
   }, [])
   const removeToast = (id) => setToasts((t) => t.filter(x => x.id !== id))
 
+  // Sidebar state
+  const [sidebarOpen, setSidebarOpen] = React.useState(false)
+
   // ---- NEW: theme state ----
   const [theme, setTheme] = React.useState(() => {
     // initialize from localStorage; otherwise undefined (allow OS)
     const saved = typeof window !== 'undefined' ? localStorage.getItem(THEME_KEY) : null
-    return saved || '' // '' means "no explicit choice" → OS decides
+    return saved || '' // '' means "no explicit choice" â†’ OS decides
   })
 
   // Apply theme to <html> via data-theme attr
@@ -77,7 +80,7 @@ function App() {
     return Math.round((result.total_score / result.total_points) * 100)
   }, [result])
 
-  const criteria = (result?.criteria || []).slice(0, 15)
+  const criteria = result?.criteria || []
 
   const canTranscribe = !!audioFile && !isTranscribing
   const canScore = (!!transcript && !isReviewing) || (!!textFile && !isReviewing)
@@ -86,6 +89,12 @@ function App() {
   const onChooseAudio = () => audioInputRef.current && audioInputRef.current.click()
   const onChooseText = () => textInputRef.current && textInputRef.current.click()
 
+  const openRubricModal = () => {
+    if ((result?.criteria || []).length) {
+      setIsRubricOpen(true)
+    }
+  }
+
   const onAudioSelected = (e) => {
     const f = e.target.files && e.target.files[0]
     setAudioFile(f || null)
@@ -93,6 +102,7 @@ function App() {
     setTextFile(null)
     setTranscript('')
     setResult(null)
+    setIsRubricOpen(false)
     setDealReview(null)
     setFinalReport(null)
     setSelectedDeal(null)
@@ -109,6 +119,7 @@ function App() {
     setAudioFile(null)
     setTranscript('')
     setResult(null)
+    setIsRubricOpen(false)
     setDealReview(null)
     setFinalReport(null)
     setSelectedDeal(null)
@@ -150,6 +161,7 @@ function App() {
               const t = (json && (json.transcript || (json.metadata && json.metadata.transcript))) || ''
               if (t) setTranscript(t)
               setResult(null)
+              setIsRubricOpen(false)
               setFinalReport(null)
               setStage('done')
               pushToast('ok', 'Transcription complete')
@@ -201,6 +213,7 @@ function App() {
         if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
         const json = await resp.json()
         setDealReview(json)
+        setIsRubricOpen(false)
         setResult({
           rubric_title: 'Deal Review',
           total_points: json.max_score,
@@ -226,6 +239,7 @@ function App() {
         })
         if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
         const json = await resp.json()
+        setIsRubricOpen(false)
         setResult(json)
         pushToast('ok', 'Scoring complete')
       }
@@ -239,7 +253,7 @@ function App() {
 
   // reviewTranscript merged into scoreTranscript above
 
-  // reviewAudio removed — workflow: Transcribe → Score → Generate Report
+  // reviewAudio removed â€” workflow: Transcribe â†’ Score â†’ Generate Report
 
   // Deals list helpers
   const fetchDeals = React.useCallback(async () => {
@@ -403,10 +417,10 @@ function App() {
   }
 
   const themeLabel = theme === 'dark' ? 'Dark' : theme === 'light' ? 'Light' : 'Auto'
-  const themeIcon = theme === 'dark' ? '🌙' : theme === 'light' ? '🌞' : '🖥️'
+  const themeIcon = theme === 'dark' ? 'ðŸŒ™' : theme === 'light' ? 'ðŸŒž' : 'ðŸ–¥ï¸'
   const isBusy = isTranscribing || isReviewing || isFinalizing
-  const busyLabel = isTranscribing ? 'Transcribing audio…' : isReviewing ? 'Scoring transcript…' : isFinalizing ? 'Generating report…' : ''
-  const busySub = isTranscribing ? (stage === 'uploading' ? `Uploading… ${uploadPct}%` : stage === 'processing' ? 'Processing on server…' : '') : ''
+  const busyLabel = isTranscribing ? 'Transcribing audioâ€¦' : isReviewing ? 'Scoring transcriptâ€¦' : isFinalizing ? 'Generating reportâ€¦' : ''
+  const busySub = isTranscribing ? (stage === 'uploading' ? `Uploadingâ€¦ ${uploadPct}%` : stage === 'processing' ? 'Processing on serverâ€¦' : '') : ''
 
   return (
     <div className="dash-root">
@@ -415,7 +429,7 @@ function App() {
         {toasts.map(t => (
           <div key={t.id} className={`toast ${t.type}`}>
             <div className="toast-msg">{t.text}</div>
-            <button className="toast-x" onClick={() => removeToast(t.id)}>×</button>
+            <button className="toast-x" onClick={() => removeToast(t.id)}>x</button>
           </div>
         ))}
       </div>
@@ -430,12 +444,17 @@ function App() {
         </div>
       )}
       <header className="dash-header">
-        <div className="brand">
-          <div className="brand-badge">G</div>
-          <div className="brand-title">GSquare Deal Review Dashboard</div>
+        <div className="header-left">
+          <button className="hamburger-btn" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Toggle sidebar">
+            ☰
+          </button>
+          <div className="brand">
+            <div className="brand-badge">G</div>
+            <div className="brand-title">GSquare Deal Review Dashboard</div>
+          </div>
         </div>
         <div className="controls">
-          {/* NEW: Theme toggle cycles Auto → Light → Dark */}
+          {/* NEW: Theme toggle cycles Auto â†’ Light â†’ Dark */}
           <button className="btn dark" onClick={toggleTheme} aria-label="Toggle theme">
             {themeIcon} Theme: {themeLabel}
           </button>
@@ -444,315 +463,174 @@ function App() {
           <input ref={textInputRef} type="file" accept=".txt" style={{ display: 'none' }} onChange={onTextSelected} />
 
           <button className="btn ghost" onClick={onChooseAudio}>Choose Audio</button>
-          <button className="btn primary" onClick={transcribeAudio} disabled={!canTranscribe}>{isTranscribing ? 'Transcribing…' : 'Transcribe Audio'}</button>
+          <button className="btn primary" onClick={transcribeAudio} disabled={!canTranscribe}>{isTranscribing ? 'Transcribingâ€¦' : 'Transcribe Audio'}</button>
           <button className="btn ghost" onClick={onChooseText}>Choose .txt</button>
 
-          <button className="btn primary" onClick={scoreTranscript} disabled={!transcript || isReviewing}>{isReviewing ? 'Scoring…' : 'Score Transcript'}</button>
-          <button className="btn primary" onClick={generateFinalReport} disabled={!canFinalize}>{isFinalizing ? 'Generating…' : 'Generate Report'}</button>
+          <button className="btn primary" onClick={scoreTranscript} disabled={!transcript || isReviewing}>{isReviewing ? 'Scoringâ€¦' : 'Score Transcript'}</button>
+          <button className="btn primary" onClick={generateFinalReport} disabled={!canFinalize}>{isFinalizing ? 'Generatingâ€¦' : 'Generate Report'}</button>
         </div>
       </header>
 
       <main className="dash-main">
-        <section className="tile tile-main">
-          <div className="tile-label">Total Score</div>
-          <div className="score-big">{result ? `${result.total_score}/${result.total_points}` : '--/--'}</div>
-          <div className="progress">
-            <div className={`progress-bar ${result?.passed ? 'ok' : 'bad'}`} style={{ width: `${percent}%` }} />
-          </div>
-          <div className="tile-sub">{result ? `${percent}% • ${result.passed ? 'Pass' : 'Fail'}` : '—'}</div>
-        </section>
-
-        {/* Deal metadata form */}
-        <section className="tile tile-meta-form">
-          <div className="tile-label">Deal Info</div>
-          <div className="form-grid">
-            <label>
-              <span>Deal ID</span>
-              <input value={dealId} onChange={(e) => setDealId(e.target.value)} placeholder="e.g. DEAL-123" />
-            </label>
-            <label>
-              <span>Client</span>
-              <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Client name" />
-            </label>
-            <label>
-              <span>Sales Rep</span>
-              <input value={salesRep} onChange={(e) => setSalesRep(e.target.value)} placeholder="Rep name" />
-            </label>
-            <label>
-              <span>Call Date</span>
-              <input type="date" value={callDate} onChange={(e) => setCallDate(e.target.value)} />
-            </label>
-          </div>
-        </section>
-
-        <section className="tile tile-transcript">
-          <div className="tile-head">
-            <div>
-              <div className="tile-label">Transcript Preview</div>
-          <div className="tile-sub">{transcript ? 'Generated from audio or uploaded .txt' : 'No transcript yet'}</div>
-          </div>
-          <button className="btn dark" disabled={!transcript} onClick={downloadTranscript}>Download .txt</button>
-          </div>
-          <div className={`transcript-box ${isBusy ? 'skeleton' : ''}`}>{transcript || '—'}</div>
-        </section>
-
-        {criteria.map((c) => (
-          <section className="tile tile-crit" key={c.id} onClick={() => setSelected(c)}>
-            <div className="crit-name" title={c.description}>{c.name}</div>
-            <div className="crit-score">{c.points_awarded}/{c.max_points}</div>
-            <div className="mini-progress">
-              <div className="mini-progress-bar" style={{ width: `${Math.round((c.points_awarded / c.max_points) * 100)}%` }} />
+        <div className="main-grid">
+          {/* Row 1: Overall Score, Transcript, Deal Info */}
+          <section className="tile tile-main">
+            <div className="tile-label">Overall Score</div>
+            <button
+              type="button"
+              className="score-big score-button"
+              onClick={openRubricModal}
+              disabled={!result || !criteria.length}
+            >
+              {result ? `${result.total_score}/${result.total_points}` : '--/--'}
+            </button>
+            <div className="progress">
+              <div className={`progress-bar ${result?.passed ? 'ok' : 'bad'}`} style={{ width: `${percent}%` }} />
+            </div>
+            <div className="tile-sub">
+              {result ? `${percent}% | ${result.passed ? 'Pass' : 'Fail'}${criteria.length ? ' | Click for details' : ''}` : '--'}
             </div>
           </section>
-        ))}
 
-        <section className="tile tile-meta">
-          <div className="tile-label">Details</div>
-          <div className="meta-grid">
-            <div>
-              <div className="meta-k">API</div>
-              <div className="meta-v" title={API_BASE}>{API_BASE}</div>
+          <section className="tile tile-transcript">
+            <div className="tile-head">
+              <div>
+                <div className="tile-label">Transcript</div>
+                <div className="tile-sub">{transcript ? 'Generated from audio or uploaded .txt' : 'No transcript yet'}</div>
+              </div>
+              <button className="btn dark" disabled={!transcript} onClick={downloadTranscript}>Download</button>
             </div>
-            <div>
-              <div className="meta-k">Audio</div>
-              <div className="meta-v" title={audioFile?.name || '—'}>{audioFile?.name || '—'}</div>
-            </div>
-            <div>
-              <div className="meta-k">Text</div>
-              <div className="meta-v" title={textFile?.name || '—'}>{textFile?.name || '—'}</div>
-            </div>
-            <div>
-              <div className="meta-k">Hash</div>
-              <div className="meta-v" title={result?.metadata?.transcript_hash || '—'}>{result?.metadata?.transcript_hash || '—'}</div>
-            </div>
-          </div>
-        </section>
+            <div className={`transcript-box ${isBusy ? 'skeleton' : ''}`}>{transcript || '—'}</div>
+          </section>
 
-        {/* Deal Review Insights */}
-        <section className="tile tile-review">
-          <div className="tile-label">Deal Review</div>
-          {!dealReview ? (
-            <div className="tile-sub">Run a review to see insights.</div>
-          ) : (
-            <div className="review-grid">
-              <div>
-                <div className="review-k">Outcome</div>
-                <div className={`badge outcome ${dealReview.deal_outcome}`}>{dealReview.deal_outcome}</div>
-              </div>
-              <div>
-                <div className="review-k">Score</div>
-                <div>{Math.round(dealReview.percentage)}% ({dealReview.overall_score}/{dealReview.max_score})</div>
-              </div>
-              {dealReview.validation && (
-                <>
-                  <div>
-                    <div className="review-k">Validation</div>
-                    <div className="review-text" style={{textTransform:'capitalize'}}>{dealReview.validation.quality} ({dealReview.validation.score_percent}%)</div>
-                  </div>
-                  <div className="review-col">
-                    <div className="review-k">Validation Issues</div>
+          <section className="tile tile-meta-form">
+            <div className="tile-label">Deal Info</div>
+            <div className="form-grid">
+              <label>
+                <span>Deal ID</span>
+                <input value={dealId} onChange={(e) => setDealId(e.target.value)} placeholder="e.g. DEAL-123" />
+              </label>
+              <label>
+                <span>Client</span>
+                <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Client name" />
+              </label>
+              <label>
+                <span>Sales Rep</span>
+                <input value={salesRep} onChange={(e) => setSalesRep(e.target.value)} placeholder="Rep name" />
+              </label>
+              <label>
+                <span>Call Date</span>
+                <input type="date" value={callDate} onChange={(e) => setCallDate(e.target.value)} />
+              </label>
+            </div>
+          </section>
+
+          {/* Row 2: Overall Summary, Agent Summary, Client Summary */}
+          <section className="tile tile-summary">
+            <div className="tile-label">Overall Summary</div>
+            <div className="summary-content">
+              {finalReport ? (
+                <div>
+                  <div className="review-text">{finalReport.overall_summary}</div>
+                  {finalReport.call_emotion && (
+                    <div className="emotion-section">
+                      <div className="emotion-header">
+                        <div className="emotion-label">Call Emotion:</div>
+                        <div className={`emotion-badge emotion-${finalReport.call_emotion.toLowerCase().replace(/\s+/g, '-')}`}>
+                          {finalReport.call_emotion}
+                        </div>
+                      </div>
+                      {finalReport.emotion_explanation && (
+                        <div className="emotion-explanation">
+                          <div className="emotion-explanation-label">Analysis:</div>
+                          <div className="emotion-explanation-text">{finalReport.emotion_explanation}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="tile-sub">Generate the Final Report to see the overall summary.</div>
+              )}
+            </div>
+          </section>
+
+          <section className="tile tile-summary">
+            <div className="tile-label">Agent Summary</div>
+            <div className="summary-content">
+              {finalReport ? (
+                <div>
+                  <div className="review-text">{finalReport.agent_summary}</div>
+                  <div style={{marginTop: '12px'}}>
+                    <div className="review-k">Well Performed Areas</div>
                     <ul>
-                      {(dealReview.validation.issues || []).map((r, i) => <li key={i}>{r}</li>)}
+                      {finalReport.well_performed_areas?.length
+                        ? finalReport.well_performed_areas.map((s, i) => <li key={i}>{s}</li>)
+                        : <li>No highlights captured.</li>}
+                    </ul>
+                    <div className="review-k" style={{marginTop: '8px'}}>Areas for Improvement</div>
+                    <ul>
+                      {finalReport.areas_for_improvement?.length
+                        ? finalReport.areas_for_improvement.map((s, i) => <li key={i}>{s}</li>)
+                        : <li>No gaps identified.</li>}
                     </ul>
                   </div>
-                </>
-              )}
-              <div className="review-col">
-                <div className="review-k">Reasons Not Closed</div>
-                <ul>
-                  {(dealReview.failure_reasons || []).map((r, i) => <li key={i}>{r}</li>)}
-                </ul>
-              </div>
-              <div className="review-col">
-                <div className="review-k">Rep Mistakes</div>
-                <ul>
-                  {(dealReview.rep_mistakes || []).map((r, i) => <li key={i}>{r}</li>)}
-                </ul>
-              </div>
-              <div className="review-col">
-                <div className="review-k">How To Improve</div>
-                <ul>
-                  {(dealReview.improvement_suggestions || []).map((r, i) => <li key={i}>{r}</li>)}
-                </ul>
-              </div>
-              <div className="review-col">
-                <div className="review-k">Key Insights</div>
-                <div className="review-text">{dealReview.key_insights}</div>
-              </div>
-              <div className="review-col">
-                <div className="review-k">Next Steps</div>
-                <div className="review-text">{dealReview.next_steps}</div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Final Report */}
-        <section className="tile tile-review">
-          <div className="tile-label">Final Report</div>
-          {!finalReport ? (
-            <div className="tile-sub">Generate the Final Report to see a concise summary and aspect scores.</div>
-          ) : (
-            <div className="review-grid">
-              <div className="review-col">
-                <div className="review-k">Summary</div>
-                <div className="review-text">{finalReport.summary}</div>
-              </div>
-              <div>
-                <div className="review-k">Overall</div>
-                <div className="review-text">{finalReport.overall_score}%</div>
-              </div>
-              <div>
-                <div className="review-k">Aspect Scores</div>
-                <div className="review-text">
-                  Rubric: {finalReport.aspect_scores?.rubric_score}% • Agent: {finalReport.aspect_scores?.agent_performance}% • Emotion: {finalReport.aspect_scores?.emotional_analysis}%
                 </div>
-              </div>
-              {finalReport.client_report && (
-                <div className="review-col">
-                  <div className="review-k">Client Report</div>
-                  <div className="review-text">{finalReport.client_report?.summary}</div>
-                  <div className="review-k" style={{marginTop:8}}>Intent</div>
-                  <div className="review-text">{finalReport.client_report?.intent || '—'}</div>
-                  <div className="review-k" style={{marginTop:8}}>Needs</div>
-                  <ul>
-                    {(finalReport.client_report?.needs || []).map((s, i) => <li key={i}>{s}</li>)}
-                  </ul>
-                  <div className="review-k" style={{marginTop:8}}>Objections</div>
-                  <ul>
-                    {(finalReport.client_report?.objections || []).map((s, i) => <li key={i}>{s}</li>)}
-                  </ul>
-                  <div className="review-k" style={{marginTop:8}}>Recommended Actions</div>
-                  <ul>
-                    {(finalReport.client_report?.recommended_actions || []).map((s, i) => <li key={i}>{s}</li>)}
-                  </ul>
-                </div>
-              )}
-              <div className="review-col">
-                <div className="review-k">Client Emotion</div>
-                <div className="review-text">{finalReport.client_emotion?.label} ({Math.round((finalReport.client_emotion?.confidence || 0) * 100)}% conf) — {finalReport.client_emotion?.evidence}</div>
-              </div>
-              <div className="review-col">
-                <div className="review-k">Agent Report</div>
-                <div className="review-text">{finalReport.agent_report?.summary}</div>
-                <div className="review-k" style={{marginTop:8}}>Strengths</div>
-                <ul>
-                  {(finalReport.agent_report?.strengths || []).map((s, i) => <li key={i}>{s}</li>)}
-                </ul>
-                <div className="review-k" style={{marginTop:8}}>Weaknesses</div>
-                <ul>
-                  {(finalReport.agent_report?.weaknesses || []).map((s, i) => <li key={i}>{s}</li>)}
-                </ul>
-              </div>
-              {!!finalReport.audio_analysis && (
-                <>
-                  <div>
-                    <div className="review-k">Audio Sentiment</div>
-                    <div className="review-text">{finalReport.audio_analysis.audio_sentiment || '—'}</div>
-                  </div>
-                  <div>
-                    <div className="review-k">Poor Segments</div>
-                    <div className="review-text">{(finalReport.audio_analysis.poor_segments || []).length}</div>
-                  </div>
-                  <div className="review-col">
-                    <div className="review-k">Talk-time Share</div>
-                    <ul>
-                      {Object.entries(finalReport.audio_analysis.audio_metrics?.talk_time_share || {}).map(([sp, pct]) => (
-                        <li key={sp}>{sp}: {pct}%</li>
-                      ))}
-                    </ul>
-                  </div>
-                </>
+              ) : (
+                <div className="tile-sub">Generate the Final Report to see the agent summary.</div>
               )}
             </div>
-          )}
-        </section>
+          </section>
 
-        {/* Validation merged: show quality & issues inside Deal Review if present */}
-
-        {/* Comments */}
-        <section className="tile tile-meta">
-          <div className="tile-label">Comments</div>
-          <div className="form-grid">
-            <label style={{gridColumn:'1 / -1'}}>
-              <span>Add a note for this deal</span>
-              <textarea value={newComment} onChange={(e)=>setNewComment(e.target.value)} placeholder="Type a comment…" rows={3} style={{width:'100%', resize:'vertical', padding:'8px 10px', borderRadius:8, border:'1px solid var(--tile-border)', background:'var(--panel)', color:'var(--text)'}}/>
-            </label>
-            <button className="btn" onClick={addComment} disabled={isAddingComment || !newComment.trim()}>{isAddingComment ? 'Saving…' : 'Add Comment'}</button>
-            <button className="btn" onClick={fetchComments} disabled={isFetchingDeals}>Refresh</button>
-          </div>
-          <div className="deals-list" style={{marginTop:12}}>
-            {(comments || []).map(c => (
-              <div key={c.id} className="deal-row" style={{cursor: 'default'}}>
-                <div className="deal-main">
-                  <div className="deal-sub">{new Date(c.created_at).toLocaleString()}</div>
-                </div>
-                <div style={{gridColumn:'1 / -1'}} className="review-text">{c.comment}</div>
-              </div>
-            ))}
-            {(!comments || comments.length === 0) && <div className="tile-sub">No comments yet</div>}
-          </div>
-        </section>
-
-        {/* Deals list */}
-        <section className="tile tile-deals">
-          <div className="tile-head">
-            <div>
-              <div className="tile-label">Recent Deals</div>
-              <div className="tile-sub">Stored in local CRM DB</div>
+          <section className="tile tile-summary">
+            <div className="tile-label">Client Summary</div>
+            <div className="summary-content">
+              {finalReport ? (
+                <div className="review-text">{finalReport.client_summary}</div>
+              ) : (
+                <div className="tile-sub">Generate the Final Report to see the client summary.</div>
+              )}
             </div>
-            <button className="btn" onClick={fetchDeals} disabled={isFetchingDeals}>{isFetchingDeals ? 'Refreshing…' : 'Refresh'}</button>
-          </div>
-          <div className="deals-list">
-            {(deals || []).map(d => (
-              <div key={d.deal_id} className="deal-row" onClick={() => openDeal(d.deal_id)}>
-                <div className="deal-main">
-                  <div className="deal-id">{d.deal_id}</div>
-                  <div className="deal-sub">{d.client_name} • {d.sales_rep} • {d.call_date}</div>
-                </div>
-                <div className={`badge outcome ${d.deal_outcome}`}>{d.deal_outcome}</div>
-                <div className="deal-score">{d.percentage}%</div>
-              </div>
-            ))}
-            {(!deals || deals.length === 0) && <div className="tile-sub">No deals yet</div>}
-          </div>
-        </section>
+          </section>
+        </div>
+
       </main>
 
-      {selected && (
-        <div className="modal-backdrop" onClick={() => setSelected(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      {isRubricOpen && (
+        <div className="modal-backdrop" onClick={() => setIsRubricOpen(false)}>
+          <div className="modal-card rubric-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <div className="modal-title">{selected.name}</div>
-              <button className="modal-close" onClick={() => setSelected(null)}>×</button>
+              <div className="modal-title">Rubric Breakdown</div>
+              <button className="modal-close" onClick={() => setIsRubricOpen(false)}>x</button>
             </div>
-            <div className="modal-sub">{selected.description}</div>
-            <div className="modal-score">Score: {selected.points_awarded}/{selected.max_points}</div>
-            <div className="modal-body">{selected.rationale || 'No rationale provided.'}</div>
+            <div className="modal-sub">Overall: {result?.total_score}/{result?.total_points}</div>
+            <div className="rubric-list">
+              {criteria.map((c) => (
+                <div key={c.id} className="rubric-row">
+                  <div className="rubric-row-head">
+                    <div className="rubric-row-name">{c.name}</div>
+                    <div className="rubric-row-score">{c.points_awarded}/{c.max_points}</div>
+                  </div>
+                  {!!c.description && <div className="rubric-row-desc">{c.description}</div>}
+                  <div className="rubric-row-body">{c.rationale || 'No summary provided.'}</div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
       )}
+
       {selectedDeal && (
         <div className="modal-backdrop" onClick={() => setSelectedDeal(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div className="modal-title">Deal {selectedDeal.deal_id}</div>
-              <button className="modal-close" onClick={() => setSelectedDeal(null)}>×</button>
+              <button className="modal-close" onClick={() => setSelectedDeal(null)}>x</button>
             </div>
-            <div className="modal-sub">Outcome: {selectedDeal.deal_outcome} • {Math.round(selectedDeal.percentage)}%</div>
+            <div className="modal-sub">Outcome: {selectedDeal.deal_outcome} | {Math.round(selectedDeal.percentage)}%</div>
             <div className="modal-body">
-              <div className="review-k">Failure Reasons</div>
-              <ul>
-                {(selectedDeal.failure_reasons || []).map((r, i) => <li key={i}>{r}</li>)}
-              </ul>
-              <div className="review-k">Rep Mistakes</div>
-              <ul>
-                {(selectedDeal.rep_mistakes || []).map((r, i) => <li key={i}>{r}</li>)}
-              </ul>
-              <div className="review-k">Improvements</div>
-              <ul>
-                {(selectedDeal.improvement_suggestions || []).map((r, i) => <li key={i}>{r}</li>)}
-              </ul>
+              <div className="review-k">Score</div>
+              <div className="review-text">{Math.round(selectedDeal.percentage)}% ({selectedDeal.overall_score}/{selectedDeal.max_score})</div>
               <div className="review-k">Key Insights</div>
               <div className="review-text">{selectedDeal.key_insights}</div>
               <div className="review-k">Next Steps</div>
@@ -761,6 +639,74 @@ function App() {
           </div>
         </div>
       )}
+
+      {/* Professional Sidebar */}
+      <div className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
+        <div className="sidebar-header">
+          <div className="sidebar-title">
+            <div className="sidebar-icon">📊</div>
+            <h3>Deal History</h3>
+          </div>
+          <button className="sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div className="sidebar-content">
+          <div className="sidebar-stats">
+            <div className="stat-item">
+              <div className="stat-number">{deals.length}</div>
+              <div className="stat-label">Total Deals</div>
+            </div>
+            <div className="stat-item">
+              <div className="stat-number">{deals.filter(d => d.deal_outcome === 'closed').length}</div>
+              <div className="stat-label">Closed</div>
+            </div>
+            <div className="stat-item">
+              <div className="stat-number">{Math.round(deals.reduce((acc, d) => acc + d.percentage, 0) / (deals.length || 1))}%</div>
+              <div className="stat-label">Avg Score</div>
+            </div>
+          </div>
+          <div className="sidebar-actions">
+            <button className="btn btn-refresh" onClick={fetchDeals} disabled={isFetchingDeals}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="m3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              {isFetchingDeals ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          <div className="deals-list">
+            {(deals || []).map(d => (
+              <div key={d.deal_id} className="deal-row" onClick={() => openDeal(d.deal_id)}>
+                <div className="deal-main">
+                  <div className="deal-id">{d.deal_id}</div>
+                  <div className="deal-client">{d.client_name}</div>
+                  <div className="deal-rep">{d.sales_rep}</div>
+                  <div className="deal-date">{new Date(d.call_date).toLocaleDateString()}</div>
+                </div>
+                <div className="deal-meta">
+                  <div className={`badge outcome ${d.deal_outcome}`}>{d.deal_outcome}</div>
+                  <div className="deal-score">{d.percentage}%</div>
+                </div>
+              </div>
+            ))}
+            {(!deals || deals.length === 0) && (
+              <div className="empty-state">
+                <div className="empty-icon">📋</div>
+                <div className="empty-text">No deals yet</div>
+                <div className="empty-subtext">Start by analyzing your first call</div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Sidebar overlay */}
+      {sidebarOpen && <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} />}
     </div>
   )
 }

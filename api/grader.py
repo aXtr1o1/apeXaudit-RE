@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import hashlib
 from typing import Dict, List, Literal, Optional
 from functools import lru_cache
@@ -28,7 +29,7 @@ class TranscriptGrader:
 		max_tokens: int = 2000,
 		debug: bool = False,
 		max_retries: int = 3,
-		consensus_attempts: int = 2,
+		consensus_attempts: int = 1,
 		use_cache: bool = True,
 	) -> None:
 		self.debug = debug
@@ -119,16 +120,34 @@ class TranscriptGrader:
 					)
 				)
 			else:
-				# Validate and normalize points
+				# Validate and normalize points (categorize into bad/neutral/good)
 				raw_points = match.get("points_awarded", 0)
-				try:
-					# Handle int, float, numeric strings
-					points = int(float(str(raw_points).strip()))
-				except (ValueError, TypeError):
-					points = 0
+				neutral_points = math.ceil(rc.max_points / 2) if rc.max_points else 0
+				points = None
+				if isinstance(raw_points, str):
+					rating = raw_points.strip().lower()
+					if rating == "bad":
+						points = 0
+					elif rating == "neutral":
+						points = neutral_points
+					elif rating == "good":
+						points = rc.max_points
+				if points is None:
+					try:
+						value = float(str(raw_points).strip())
+					except (ValueError, TypeError):
+						value = None
+					if value is None or rc.max_points <= 0:
+						points = 0
+					elif value <= 0:
+						points = 0
+					elif value >= rc.max_points:
+						points = rc.max_points
+					else:
+						points = neutral_points
 
 				# Clamp to valid range and round
-				points = round(max(0, min(rc.max_points, points)))
+				points = int(round(max(0, min(rc.max_points, points))))
 
 				criteria_scores.append(
 					CriterionScore(

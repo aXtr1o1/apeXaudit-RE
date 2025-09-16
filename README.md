@@ -50,7 +50,7 @@ Open http://localhost:3000
 - File: `api/config.py`
   - `provider`: `openai` (default) or `bedrock`
   - `model_id`, `temperature`, `max_tokens`
-  - `consensus_attempts`: default 2
+  - `consensus_attempts`: default 1
   - `rubric_path`: YAML rubric file
 
 - SER (Speech Emotion Recognition)

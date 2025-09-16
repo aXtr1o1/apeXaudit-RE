@@ -10,7 +10,7 @@ class AppConfig:
 	region: str | None = None  # required for bedrock
 	temperature: float = 0.0
 	max_tokens: int = 2000
-	consensus_attempts: int = 2
+	consensus_attempts: int = 1
 	rubric_path: Path = Path("api/gsquare_pointing.yaml")
 	transcripts_dir: Path = Path("fuel-docs")
 	output_dir: Path = Path("grading-output")

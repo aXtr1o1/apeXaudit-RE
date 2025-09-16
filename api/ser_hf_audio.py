@@ -65,25 +65,41 @@ def _detect_mime(path: Path) -> str:
 
 
 def _invoke_endpoint(audio_path: Path) -> Any:
+    # Use the provided SageMaker endpoint for speech emotion recognition
     endpoint_name = os.getenv("SAGEMAKER_SER_ENDPOINT_NAME", "huggingface-pytorch-inference-2025-09-06-09-20-51-075")
     if not endpoint_name:
         raise RuntimeError("SAGEMAKER_SER_ENDPOINT_NAME not set in environment")
+    
     client = _get_sagemaker_client()
     with audio_path.open("rb") as f:
         payload = f.read()
     content_type = _detect_mime(audio_path)
-    resp = client.invoke_endpoint(EndpointName=endpoint_name, ContentType=content_type, Body=payload)
-    body = resp.get("Body")
-    text = body.read().decode("utf-8") if hasattr(body, "read") else str(body)
+    
     try:
-        return json.loads(text)
-    except Exception:
-        # If not JSON, attempt to parse as Python-like literal or fallback
+        resp = client.invoke_endpoint(
+            EndpointName=endpoint_name, 
+            ContentType=content_type, 
+            Body=payload,
+            Accept='application/json'
+        )
+        body = resp.get("Body")
+        text = body.read().decode("utf-8") if hasattr(body, "read") else str(body)
+        
+        # Parse JSON response
         try:
-            # Very basic fallback: some endpoints may return single quotes
-            return json.loads(text.replace("'", '"'))
-        except Exception:
-            return text
+            return json.loads(text)
+        except json.JSONDecodeError:
+            # Try alternative parsing for different response formats
+            try:
+                # Some endpoints return Python-like literals
+                return json.loads(text.replace("'", '"'))
+            except Exception:
+                # If all parsing fails, return the raw text for debugging
+                print(f"Warning: Could not parse SER response: {text[:200]}...")
+                return {"error": "parse_failed", "raw_response": text[:500]}
+    except Exception as e:
+        print(f"Error calling SageMaker SER endpoint {endpoint_name}: {str(e)}")
+        raise
 
 
 def predict_emotion_distribution(audio_path: Path) -> List[Dict[str, Any]]:

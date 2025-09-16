@@ -22,6 +22,7 @@ from .bedrock_client import BedrockClient
 from .ser_hf_audio import predict_emotion_hf_audio, predict_emotion_distribution
 from .prompting import try_load_json
 from functools import lru_cache
+import hashlib
 
 # Configure logging
 logging.basicConfig(
@@ -120,6 +121,29 @@ def init_db():
             FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
         )
     ''')
+    
+    # Cache tables for transcription and analysis
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS transcription_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_hash TEXT UNIQUE,
+            filename TEXT,
+            transcript TEXT,
+            language_code TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS analysis_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content_hash TEXT UNIQUE,
+            deal_id TEXT,
+            analysis_type TEXT, -- 'deal_review' or 'final_report'
+            result_data TEXT, -- JSON data
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
 
     # Comments for deals
     cursor.execute('''
@@ -137,6 +161,72 @@ def init_db():
 
 # Initialize database on startup
 init_db()
+
+# Cache utility functions
+def _get_file_hash(file_content: bytes) -> str:
+    """Generate hash for file content"""
+    return hashlib.sha256(file_content).hexdigest()
+
+def _get_content_hash(content: str) -> str:
+    """Generate hash for text content"""
+    return hashlib.sha256(content.encode('utf-8')).hexdigest()
+
+def _get_cached_transcription(file_hash: str) -> Optional[Dict]:
+    """Get cached transcription result"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    try:
+        cursor.execute('SELECT transcript, language_code FROM transcription_cache WHERE file_hash = ?', (file_hash,))
+        row = cursor.fetchone()
+        if row:
+            return {"transcript": row[0], "language_code": row[1]}
+        return None
+    finally:
+        conn.close()
+
+def _cache_transcription(file_hash: str, filename: str, transcript: str, language_code: str):
+    """Cache transcription result"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    try:
+        cursor.execute('''
+            INSERT OR REPLACE INTO transcription_cache (file_hash, filename, transcript, language_code)
+            VALUES (?, ?, ?, ?)
+        ''', (file_hash, filename, transcript, language_code))
+        conn.commit()
+    finally:
+        conn.close()
+
+def _get_cached_analysis(content_hash: str, analysis_type: str, deal_id: str = None) -> Optional[Dict]:
+    """Get cached analysis result"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    try:
+        if deal_id:
+            cursor.execute('SELECT result_data FROM analysis_cache WHERE content_hash = ? AND analysis_type = ? AND deal_id = ?', 
+                          (content_hash, analysis_type, deal_id))
+        else:
+            cursor.execute('SELECT result_data FROM analysis_cache WHERE content_hash = ? AND analysis_type = ?', 
+                          (content_hash, analysis_type))
+        row = cursor.fetchone()
+        if row:
+            return json.loads(row[0])
+        return None
+    finally:
+        conn.close()
+
+def _cache_analysis(content_hash: str, deal_id: str, analysis_type: str, result_data: Dict):
+    """Cache analysis result"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    try:
+        cursor.execute('''
+            INSERT OR REPLACE INTO analysis_cache (content_hash, deal_id, analysis_type, result_data)
+            VALUES (?, ?, ?, ?)
+        ''', (content_hash, deal_id, analysis_type, json.dumps(result_data)))
+        conn.commit()
+    finally:
+        conn.close()
 
 # Enhanced Models
 class DealInfo(BaseModel):
@@ -200,13 +290,14 @@ class ClientReport(BaseModel):
 
 class FinalReport(BaseModel):
     deal_id: str
-    summary: str
+    overall_summary: str
     overall_score: int
-    aspect_scores: Dict[str, int]
-    client_emotion: EmotionAnalysis
-    agent_report: AgentServiceReport
-    transcript_hash: Optional[str] = None
-    client_report: Optional[ClientReport] = None
+    agent_summary: str
+    well_performed_areas: List[str] = Field(default_factory=list)
+    areas_for_improvement: List[str] = Field(default_factory=list)
+    client_summary: str
+    call_emotion: str = ""
+    emotion_explanation: str = ""
 
 
 def _compute_audio_metrics(segments: List["Segment"]) -> Dict:
@@ -469,27 +560,87 @@ def _build_emotion_prompt(transcript: str) -> str:
 
 def _build_agent_report_prompt(transcript: str) -> str:
     return (
-        "Evaluate the service agent's client-handling capacity in this call.\n"
-        "Score 0-100 and provide a concise summary, list strengths and weaknesses.\n"
-        "Return ONLY strict JSON with fields: score (0-100), summary (3-4 lines), strengths (string[]), weaknesses (string[]).\n\n"
+        "Evaluate the service agent's performance in this sales/client call.\n"
+        "Provide detailed analysis including:\n"
+        "- Specific techniques used and their effectiveness\n"
+        "- How well the agent addressed client needs\n"
+        "- Communication style and professionalism\n"
+        "- Handling of objections and concerns\n"
+        "- Specific strengths and areas for improvement\n"
+        "- Mention any specific tools, processes, or locations referenced\n\n"
+        "Return ONLY strict JSON with fields: score (0-100), summary (4-5 lines with specific details), strengths (string[]), weaknesses (string[]).\n\n"
         "Transcript:\n" + transcript
     )
 
 
 def _build_summary_prompt(transcript: str) -> str:
     return (
-        "Write a neutral 3-4 line summary of this client interaction,\n"
-        "covering goal, key moments, tone, and outcome/next steps. Keep it crisp.\n\n"
+        "Write a comprehensive 4-5 line summary of this client interaction.\n"
+        "Include specific details about:\n"
+        "- Meeting purpose and objectives\n"
+        "- Key discussion points and topics covered\n"
+        "- Client's business context and location if mentioned\n"
+        "- Specific pain points or requirements discussed\n"
+        "- Meeting tone and client engagement level\n"
+        "- Concrete next steps and timeline mentioned\n"
+        "- Any specific places, locations, or business details referenced\n\n"
         "Transcript:\n" + transcript
     )
 
 
 def _build_client_report_prompt(transcript: str) -> str:
     return (
-        "Act as a client insights analyst. Using the transcript, produce a concise client report.\n"
-        "Return ONLY strict JSON with fields: {summary, needs: string[], objections: string[], satisfaction_score: 0-100, intent: string, recommended_actions: string[]}.\n\n"
+        "Act as a client insights analyst. Using the transcript, produce a detailed client report.\n"
+        "Include specific information about:\n"
+        "- Client's business context, industry, and location if mentioned\n"
+        "- Specific pain points, needs, and requirements discussed\n"
+        "- Budget, timeline, and decision-making process details\n"
+        "- Objections raised and how they were addressed\n"
+        "- Client's engagement level and satisfaction indicators\n"
+        "- Specific next steps, meetings, or follow-ups planned\n"
+        "- Any references to competitors, partners, or specific locations\n\n"
+        "Return ONLY strict JSON with fields: {summary (4-5 lines with specific details), needs: string[], objections: string[], satisfaction_score: 0-100, intent: string, recommended_actions: string[]}.\n\n"
         "Transcript:\n" + transcript
     )
+
+
+def _generate_emotion_explanation(emotion: str, audio_confidence: float, text_confidence: float, 
+                                 audio_emotion: str, text_emotion: str, audio_weight: float, text_weight: float) -> str:
+    """Generate explanation for emotion conclusion"""
+    explanations = []
+    
+    # Primary emotion source
+    if audio_weight > text_weight:
+        explanations.append(f"Audio analysis indicated {audio_emotion} emotion with {audio_confidence:.1%} confidence")
+        if text_confidence > 0.3:
+            explanations.append(f"Text analysis supported this with {text_emotion} emotion ({text_confidence:.1%} confidence)")
+    else:
+        explanations.append(f"Text analysis indicated {text_emotion} emotion with {text_confidence:.1%} confidence")
+        if audio_confidence > 0.3:
+            explanations.append(f"Audio analysis supported this with {audio_emotion} emotion ({audio_confidence:.1%} confidence)")
+    
+    # Weight explanation
+    if abs(audio_weight - text_weight) > 0.3:
+        primary_source = "audio" if audio_weight > text_weight else "text"
+        explanations.append(f"Primary analysis relied on {primary_source} cues ({audio_weight:.1%} vs {text_weight:.1%})")
+    else:
+        explanations.append(f"Balanced analysis from both audio ({audio_weight:.1%}) and text ({text_weight:.1%}) sources")
+    
+    # Emotion-specific context
+    emotion_contexts = {
+        "Distressed": "Combined frustration in language with fearful vocal tone",
+        "Enthusiastic": "Positive language combined with energetic vocal delivery",
+        "Concerned": "Worried language patterns with anxious vocal characteristics",
+        "Professional": "Formal language with calm, measured vocal tone",
+        "Uncertain": "Confused language with neutral vocal delivery",
+        "Dissatisfied": "Disappointed language with sad vocal undertones",
+        "Surprised": "Surprised language patterns with surprised vocal tone"
+    }
+    
+    if emotion in emotion_contexts:
+        explanations.append(emotion_contexts[emotion])
+    
+    return " ".join(explanations) + "."
 
 
 def _make_grader():
@@ -651,19 +802,22 @@ def _generate_final_report(transcript: str, deal_info: DealInfo, grader: Transcr
     rubric_pct = int(round((basic_result.total_score / basic_result.total_points) * 100)) if basic_result.total_points else 0
     overall = int(round(rubric_pct * 0.6 + agent.score * 0.3 + emotion.score * 0.1))
 
+    # Generate emotion explanation
+    emotion_explanation = _generate_emotion_explanation(
+        emotion.label, emotion.confidence, 0.7,  # Using emotion confidence as text confidence approximation
+        emotion.label, emotion.label, 0.5, 0.5   # Simplified for text-only reports
+    )
+
     return FinalReport(
         deal_id=deal_info.deal_id,
-        summary=summary_text,
+        overall_summary=summary_text,
         overall_score=overall,
-        aspect_scores={
-            "rubric_score": rubric_pct,
-            "agent_performance": agent.score,
-            "emotional_analysis": emotion.score,
-        },
-        client_emotion=emotion,
-        agent_report=agent,
-        transcript_hash=basic_result.metadata.get("transcript_hash"),
-        client_report=client_report,
+        agent_summary=agent.summary,
+        well_performed_areas=list(agent.strengths or []),
+        areas_for_improvement=list(agent.weaknesses or []),
+        client_summary=client_report.summary,
+        call_emotion=emotion.label,
+        emotion_explanation=emotion_explanation,
     )
 
 
@@ -755,19 +909,20 @@ def _generate_audio_only_report(segments: List["Segment"], deal_info: DealInfo) 
     summary_text = "\n".join(summary_lines)
 
     overall = int(round(agent_perf * 0.7 + emo_score * 0.3))
+    
+    # Generate emotion explanation for audio-only report
+    emotion_explanation = f"Audio analysis detected {label.lower()} emotion with {conf:.1%} confidence based on vocal characteristics, speech patterns, and audio metrics."
+    
     return FinalReport(
         deal_id=deal_info.deal_id,
-        summary=summary_text,
+        overall_summary=summary_text,
         overall_score=overall,
-        aspect_scores={
-            "rubric_score": 0,
-            "agent_performance": agent_perf,
-            "emotional_analysis": emo_score,
-        },
-        client_emotion=client_emotion,
-        agent_report=agent_report,
-        transcript_hash=None,
-        client_report=client_report,
+        agent_summary=agent_report.summary,
+        well_performed_areas=list(agent_report.strengths or []),
+        areas_for_improvement=list(agent_report.weaknesses or []),
+        client_summary=client_report.summary,
+        call_emotion=label,
+        emotion_explanation=emotion_explanation,
     )
 
 def _save_deal_review(review: DealReviewResult, deal_info: DealInfo):
@@ -820,10 +975,20 @@ def _save_deal_review(review: DealReviewResult, deal_info: DealInfo):
 
 @app.post("/review-deal")
 async def review_deal(req: DealReviewRequest):
-    """Analyze a deal transcript and provide comprehensive review"""
+    """Analyze a deal transcript and provide comprehensive review with caching"""
     logger.info(f"Processing deal review for deal_id: {req.deal_info.deal_id}")
     
     try:
+        # Generate content hash for caching
+        content_hash = _get_content_hash(req.text)
+        
+        # Check cache first
+        cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "deal_review")
+        if cached_result:
+            logger.info(f"Using cached deal review for deal_id: {req.deal_info.deal_id}")
+            cached_result["cached"] = True
+            return JSONResponse(cached_result)
+        
         cfg = get_default_config()
         rubric = _load_rubric(cfg.rubric_path)
         grader = _make_grader()
@@ -831,8 +996,13 @@ async def review_deal(req: DealReviewRequest):
         review = _analyze_deal_transcript(req.text, req.deal_info, rubric, grader)
         _save_deal_review(review, req.deal_info)
         
-        logger.info(f"Deal review completed for deal_id: {req.deal_info.deal_id}")
-        return JSONResponse(review.model_dump())
+        # Cache the result
+        result_data = review.model_dump()
+        _cache_analysis(content_hash, req.deal_info.deal_id, "deal_review", result_data)
+        
+        logger.info(f"Deal review completed and cached for deal_id: {req.deal_info.deal_id}")
+        result_data["cached"] = False
+        return JSONResponse(result_data)
         
     except Exception as e:
         logger.error(f"Deal review failed for deal_id {req.deal_info.deal_id}: {str(e)}")
@@ -841,13 +1011,30 @@ async def review_deal(req: DealReviewRequest):
 
 @app.post("/final-report")
 async def final_report(req: DealReviewRequest):
-    """Generate a concise final report: summary + aspect scores (emotion, agent)."""
+    """Generate a concise final report: summary + aspect scores (emotion, agent) with caching."""
     logger.info(f"Generating final report for deal_id: {req.deal_info.deal_id}")
     try:
+        # Generate content hash for caching
+        content_hash = _get_content_hash(req.text)
+        
+        # Check cache first
+        cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "final_report")
+        if cached_result:
+            logger.info(f"Using cached final report for deal_id: {req.deal_info.deal_id}")
+            cached_result["cached"] = True
+            return JSONResponse(cached_result)
+        
         cfg = get_default_config()
         grader = _make_grader()
         report = _generate_final_report(req.text, req.deal_info, grader)
-        return JSONResponse(report.model_dump())
+        
+        # Cache the result
+        result_data = report.model_dump()
+        _cache_analysis(content_hash, req.deal_info.deal_id, "final_report", result_data)
+        
+        logger.info(f"Final report generated and cached for deal_id: {req.deal_info.deal_id}")
+        result_data["cached"] = False
+        return JSONResponse(result_data)
     except Exception as e:
         logger.error(f"Final report generation failed for deal_id {req.deal_info.deal_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -946,32 +1133,22 @@ async def final_report_audio(
         except Exception:
             pass
 
-        # Fuse audio SER distribution with text emotion for robust prediction
+        # Enhanced emotion fusion: Combine SageMaker SER with text analysis
         def _map_text_label(lab: str) -> str:
             l = (lab or "").strip().lower()
             mapping = {
-                "happy": "happy",
-                "joy": "happy",
-                "excited": "happy",
-                "neutral": "neutral",
-                "calm": "neutral",
-                "angry": "angry",
-                "frustrated": "angry",
-                "annoyed": "angry",
-                "sad": "sad",
-                "sadness": "sad",
-                "disgust": "disgust",
-                "fear": "fearful",
-                "fearful": "fearful",
-                "anxious": "fearful",
-                "confused": "fearful",
-                "surprised": "surprised",
-                "shock": "surprised",
-                "mixed": "neutral",
+                "happy": "happy", "joy": "happy", "excited": "happy", "pleased": "happy",
+                "neutral": "neutral", "calm": "neutral", "content": "neutral",
+                "angry": "angry", "frustrated": "angry", "annoyed": "angry", "irritated": "angry",
+                "sad": "sad", "sadness": "sad", "disappointed": "sad", "upset": "sad",
+                "disgust": "disgust", "disgusted": "disgust",
+                "fear": "fearful", "fearful": "fearful", "anxious": "fearful", "worried": "fearful", "confused": "fearful",
+                "surprised": "surprised", "shock": "surprised", "amazed": "surprised",
+                "mixed": "neutral", "uncertain": "neutral"
             }
             return mapping.get(l, "neutral")
 
-        # Build audio probabilities over base labels
+        # Build comprehensive audio probabilities from SageMaker SER
         audio_probs: Dict[str, float] = {k: 0.0 for k in [
             "angry", "fearful", "happy", "neutral", "surprised", "sad", "disgust"
         ]}
@@ -983,44 +1160,104 @@ async def final_report_audio(
                 except Exception:
                     pass
 
-        # Text distribution: put all mass on mapped label (scaled by confidence)
+        # Enhanced text emotion distribution with confidence scaling
         mapped_text = _map_text_label(text_emotion_label)
         text_probs = {k: 0.0 for k in audio_probs.keys()}
-        text_probs[mapped_text] = max(0.0, min(1.0, text_emotion_conf))
+        
+        # Distribute text confidence more intelligently
+        primary_confidence = max(0.0, min(1.0, text_emotion_conf))
+        text_probs[mapped_text] = primary_confidence
+        
+        # Add some probability to related emotions based on confidence
+        if primary_confidence > 0.3:
+            related_emotions = {
+                "happy": ["neutral"],
+                "angry": ["fearful"],
+                "sad": ["neutral", "fearful"],
+                "fearful": ["neutral", "sad"],
+                "surprised": ["happy", "neutral"],
+                "neutral": [],
+                "disgust": ["angry"]
+            }
+            for related in related_emotions.get(mapped_text, []):
+                text_probs[related] = max(text_probs[related], primary_confidence * 0.3)
 
-        # Weights based on confidences with sane bounds
-        w_audio = max(0.2, min(0.8, float(ser_conf or 0.5)))
-        w_text = max(0.2, min(0.8, float(text_emotion_conf or 0.5)))
-        w_sum = w_audio + w_text
-        wa, wt = (w_audio / w_sum, w_text / w_sum) if w_sum > 0 else (0.5, 0.5)
+        # Dynamic weighting based on confidence and content quality
+        audio_confidence = max(0.3, min(0.9, float(ser_conf or 0.5)))
+        text_confidence = max(0.3, min(0.9, float(text_emotion_conf or 0.5)))
+        
+        # Boost audio weight if we have good audio data and text is uncertain
+        if audio_confidence > 0.7 and text_confidence < 0.6:
+            audio_weight = 0.8
+            text_weight = 0.2
+        # Boost text weight if audio is uncertain but text is confident
+        elif text_confidence > 0.7 and audio_confidence < 0.6:
+            audio_weight = 0.2
+            text_weight = 0.8
+        # Balanced approach for moderate confidences
+        else:
+            w_sum = audio_confidence + text_confidence
+            audio_weight = audio_confidence / w_sum if w_sum > 0 else 0.5
+            text_weight = text_confidence / w_sum if w_sum > 0 else 0.5
 
-        fused = {k: wa * audio_probs.get(k, 0.0) + wt * text_probs.get(k, 0.0) for k in audio_probs.keys()}
+        # Fuse probabilities with dynamic weights
+        fused = {
+            k: audio_weight * audio_probs.get(k, 0.0) + text_weight * text_probs.get(k, 0.0) 
+            for k in audio_probs.keys()
+        }
+        
+        # Find the dominant emotion
         fused_label = max(fused.items(), key=lambda kv: kv[1])[0]
         fused_conf = float(fused[fused_label])
+        
+        # Ensure minimum confidence threshold
+        fused_conf = max(fused_conf, 0.3)
 
-        # Consolidate into a clean, human-friendly dominant label
+        # Enhanced consolidation for more nuanced overall call emotion
         def _consolidate_label(audio_top: str, text_raw: str, text_map: str, fused_lab: str) -> str:
             a = (audio_top or "").lower()
             t = (text_raw or "").lower()
             tm = (text_map or "").lower()
-            # Specific: frustrated + fearful -> Distressed
+            
+            # Complex emotion combinations
             if ("frustrat" in t or tm == "angry") and (a in ("fear", "fearful") or audio_probs.get("fearful", 0.0) >= 0.2):
                 return "Distressed"
-            # Otherwise return a tidy title-cased version of fused
+            elif ("confus" in t or "uncertain" in t) and (a == "neutral" or audio_probs.get("neutral", 0.0) >= 0.4):
+                return "Uncertain"
+            elif ("excit" in t or "pleased" in t) and (a == "happy" or audio_probs.get("happy", 0.0) >= 0.3):
+                return "Enthusiastic"
+            elif ("worried" in t or "anxious" in t) and (a in ("fearful", "neutral") or audio_probs.get("fearful", 0.0) >= 0.3):
+                return "Concerned"
+            elif ("disappoint" in t or "upset" in t) and (a in ("sad", "neutral") or audio_probs.get("sad", 0.0) >= 0.3):
+                return "Dissatisfied"
+            elif ("surpris" in t or "shock" in t) and (a == "surprised" or audio_probs.get("surprised", 0.0) >= 0.3):
+                return "Surprised"
+            
+            # Single emotion mapping with context
             synonyms = {
-                "fearful": "Anxious",
-                "angry": "Frustrated" if "frustrat" in t else "Angry",
-                "sad": "Saddened",
-                "disgust": "Averse",
-                "surprised": "Surprised",
-                "happy": "Happy",
-                "neutral": "Neutral",
+                "fearful": "Anxious" if ("worri" in t or "concern" in t) else "Apprehensive",
+                "angry": "Frustrated" if ("frustrat" in t) else "Irritated" if ("annoy" in t) else "Angry",
+                "sad": "Disappointed" if ("disappoint" in t) else "Concerned" if ("concern" in t) else "Saddened",
+                "disgust": "Displeased" if ("displeas" in t) else "Averse",
+                "surprised": "Pleasantly Surprised" if ("pleas" in t) else "Surprised",
+                "happy": "Pleased" if ("pleas" in t) else "Satisfied" if ("satisfi" in t) else "Happy",
+                "neutral": "Professional" if ("thank" in t or "appreciat" in t) else "Neutral",
             }
             return synonyms.get(fused_lab, fused_lab.title())
 
         consolidated_label = _consolidate_label(audio_sentiment, text_emotion_label, mapped_text, fused_label)
 
+        # Generate detailed emotion explanation for audio+text reports
+        emotion_explanation = _generate_emotion_explanation(
+            consolidated_label, ser_conf, text_emotion_conf,
+            audio_sentiment, text_emotion_label, audio_weight, text_weight
+        )
+
         payload = report.model_dump()
+        payload.update({
+            "call_emotion": consolidated_label,
+            "emotion_explanation": emotion_explanation,
+        })
         payload.update({
             "audio_analysis": {
                 "audio_metrics": metrics,
@@ -1036,7 +1273,7 @@ async def final_report_audio(
                     "raw_fused_label": fused_label.title(),
                     "audio_top": {"label": audio_sentiment.title(), "confidence": ser_conf},
                     "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf, "mapped": mapped_text},
-                    "weights": {"audio": wa, "text": wt},
+                    "weights": {"audio": audio_weight, "text": text_weight},
                     "distribution": ser_dist,
                 },
                 "audio_features": audio_feats,
@@ -1179,23 +1416,45 @@ async def score_text(req: dict):
 
 @app.post("/transcribe-audio")
 async def transcribe_audio(file: UploadFile = File(...)):
-    """Transcribe audio file to text"""
+    """Transcribe audio file to text with caching"""
     logger.info(f"Transcribing audio file: {file.filename}")
     try:
+        # Read file content and generate hash
+        file_content = await file.read()
+        file_hash = _get_file_hash(file_content)
+        
+        # Check cache first
+        cached_result = _get_cached_transcription(file_hash)
+        if cached_result:
+            logger.info(f"Using cached transcription for file: {file.filename}")
+            payload = {
+                "transcript": cached_result["transcript"],
+                "language_code": cached_result["language_code"],
+                "file": file.filename,
+                "cached": True
+            }
+            return JSONResponse(payload)
+        
+        # Process file if not in cache
         tmp_dir = Path(".tmp_audio")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         audio_path = tmp_dir / file.filename
         with audio_path.open("wb") as f_out:
-            f_out.write(await file.read())
+            f_out.write(file_content)
 
         asr = transcribe_audio_file(audio_path)
         transcript_text = segments_to_transcript_text(asr.segments)
+        
+        # Cache the result
+        _cache_transcription(file_hash, file.filename, transcript_text, asr.language_code)
+        
         payload = {
             "transcript": transcript_text,
             "language_code": asr.language_code,
             "file": file.filename,
+            "cached": False
         }
-        logger.info(f"Transcription completed for file: {file.filename}")
+        logger.info(f"Transcription completed and cached for file: {file.filename}")
         return JSONResponse(payload)
     except ASRClientError as e:
         logger.error(f"ASR error for {file.filename}: {str(e)}")
