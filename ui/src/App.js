@@ -1,8 +1,7 @@
-import React from 'react'
+﻿import React from 'react'
 import './App.css'
 
 const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:8000'
-const THEME_KEY = 'gsq_theme' // localStorage key
 
 function App() {
   const [audioFile, setAudioFile] = React.useState(null)
@@ -44,33 +43,7 @@ function App() {
 
   // Sidebar state
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
-
-  // ---- NEW: theme state ----
-  const [theme, setTheme] = React.useState(() => {
-    // initialize from localStorage; otherwise undefined (allow OS)
-    const saved = typeof window !== 'undefined' ? localStorage.getItem(THEME_KEY) : null
-    return saved || '' // '' means "no explicit choice" â†’ OS decides
-  })
-
-  // Apply theme to <html> via data-theme attr
-  React.useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'light' || theme === 'dark') {
-      root.setAttribute('data-theme', theme)
-      localStorage.setItem(THEME_KEY, theme)
-    } else {
-      // Clear explicit theme to respect OS preference
-      root.removeAttribute('data-theme')
-      localStorage.removeItem(THEME_KEY)
-    }
-  }, [theme])
-
-  const toggleTheme = () => {
-    // Cycle: '' (OS) -> light -> dark -> ''
-    if (theme === '') setTheme('light')
-    else if (theme === 'light') setTheme('dark')
-    else setTheme('')
-  }
+  const [isDragActive, setIsDragActive] = React.useState(false)
 
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
@@ -81,6 +54,35 @@ function App() {
   }, [result])
 
   const criteria = result?.criteria || []
+
+  const successMessage = React.useMemo(() => {
+    if (finalReport) return 'Final report ready to review'
+    if (dealReview) return 'Deal review captured'
+    if (stage === 'done') return 'Processing complete'
+    return ''
+  }, [dealReview, finalReport, stage])
+
+  const chatMessages = React.useMemo(() => {
+    return (comments || []).map((item, idx) => {
+      const raw = String(item?.comment ?? '').trim()
+      const lower = raw.toLowerCase()
+      const explicitRole = String(item?.role ?? item?.author ?? '').toLowerCase()
+      let role = explicitRole.includes('user') ? 'user' : explicitRole.includes('assistant') ? 'assistant' : 'assistant'
+      let textValue = raw
+
+      if (lower.startsWith('user:')) {
+        role = 'user'
+        textValue = raw.slice(5).trim()
+      } else if (lower.startsWith('assistant:')) {
+        role = 'assistant'
+        textValue = raw.slice(10).trim()
+      } else if (!explicitRole && idx % 2 === 1) {
+        role = 'user'
+      }
+
+      return { ...item, role, text: textValue || raw }
+    })
+  }, [comments])
 
   const canTranscribe = !!audioFile && !isTranscribing
   const canScore = (!!transcript && !isReviewing) || (!!textFile && !isReviewing)
@@ -95,11 +97,7 @@ function App() {
     }
   }
 
-  const onAudioSelected = (e) => {
-    const f = e.target.files && e.target.files[0]
-    setAudioFile(f || null)
-    // reset analysis state
-    setTextFile(null)
+  const resetForNewInput = React.useCallback(() => {
     setTranscript('')
     setResult(null)
     setIsRubricOpen(false)
@@ -109,30 +107,82 @@ function App() {
     setError('')
     setStage('idle')
     setUploadPct(0)
-    if (f) pushToast('info', `Audio selected: ${f.name}`)
+  }, [])
+
+  const loadTextFile = React.useCallback((file) => {
+    if (!file) {
+      setTextFile(null)
+      setAudioFile(null)
+      resetForNewInput()
+      return
+    }
+    setTextFile(file)
+    setAudioFile(null)
+    resetForNewInput()
+    const reader = new FileReader()
+    reader.onload = () => {
+      setTranscript(String(reader.result || ''))
+      pushToast('ok', `Text loaded: ${file.name}`)
+    }
+    reader.onerror = () => {
+      pushToast('err', `Unable to read ${file.name}`)
+    }
+    reader.readAsText(file)
+  }, [pushToast, resetForNewInput])
+
+  const loadAudioFile = React.useCallback((file) => {
+    if (!file) {
+      setAudioFile(null)
+      setTextFile(null)
+      resetForNewInput()
+      return
+    }
+    setAudioFile(file)
+    setTextFile(null)
+    resetForNewInput()
+    pushToast('info', `Audio selected: ${file.name}`)
+  }, [pushToast, resetForNewInput])
+
+  const onAudioSelected = (e) => {
+    const f = e.target.files && e.target.files[0]
+    loadAudioFile(f || null)
   }
 
   const onTextSelected = (e) => {
     const f = e.target.files && e.target.files[0]
-    setTextFile(f || null)
-    // reset analysis state
-    setAudioFile(null)
-    setTranscript('')
-    setResult(null)
-    setIsRubricOpen(false)
-    setDealReview(null)
-    setFinalReport(null)
-    setSelectedDeal(null)
-    setError('')
-    setStage('idle')
-    setUploadPct(0)
-    if (f) {
-      const reader = new FileReader()
-      reader.onload = () => {
-        setTranscript(String(reader.result || ''))
-        pushToast('ok', `Text loaded: ${f.name}`)
-      }
-      reader.readAsText(f)
+    loadTextFile(f || null)
+  }
+
+  const handleDragOver = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    if (!isDragActive) setIsDragActive(true)
+  }
+
+  const handleDragLeave = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const nextTarget = event.relatedTarget
+    if (!nextTarget || !(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+      setIsDragActive(false)
+    }
+  }
+
+  const handleFileDrop = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setIsDragActive(false)
+    const files = event.dataTransfer?.files
+    if (!files || !files.length) return
+    const file = files[0]
+    const name = file.name || 'file'
+    if ((file.type && file.type.startsWith('audio/')) || /\.(wav|mp3|m4a|aac|ogg)$/i.test(name)) {
+      loadAudioFile(file)
+    } else if (file.type === 'text/plain' || name.toLowerCase().endsWith('.txt')) {
+      loadTextFile(file)
+    } else {
+      pushToast('err', `Unsupported file type: ${name}`)
     }
   }
 
@@ -253,7 +303,7 @@ function App() {
 
   // reviewTranscript merged into scoreTranscript above
 
-  // reviewAudio removed â€” workflow: Transcribe â†’ Score â†’ Generate Report
+  // reviewAudio removed Ã¢â‚¬â€ workflow: Transcribe Ã¢â€ â€™ Score Ã¢â€ â€™ Generate Report
 
   // Deals list helpers
   const fetchDeals = React.useCallback(async () => {
@@ -416,11 +466,9 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const themeLabel = theme === 'dark' ? 'Dark' : theme === 'light' ? 'Light' : 'Auto'
-  const themeIcon = theme === 'dark' ? 'ðŸŒ™' : theme === 'light' ? 'ðŸŒž' : 'ðŸ–¥ï¸'
   const isBusy = isTranscribing || isReviewing || isFinalizing
-  const busyLabel = isTranscribing ? 'Transcribing audioâ€¦' : isReviewing ? 'Scoring transcriptâ€¦' : isFinalizing ? 'Generating reportâ€¦' : ''
-  const busySub = isTranscribing ? (stage === 'uploading' ? `Uploadingâ€¦ ${uploadPct}%` : stage === 'processing' ? 'Processing on serverâ€¦' : '') : ''
+  const busyLabel = isTranscribing ? 'Transcribing audio…' : isReviewing ? 'Scoring transcript…' : isFinalizing ? 'Generating report…' : ''
+  const busySub = isTranscribing ? (stage === 'uploading' ? `Uploading… ${uploadPct}%` : stage === 'processing' ? 'Processing on server…' : '') : ''
 
   return (
     <div className="dash-root">
@@ -446,32 +494,77 @@ function App() {
       <header className="dash-header">
         <div className="header-left">
           <button className="hamburger-btn" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Toggle sidebar">
-            ☰
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
           </button>
           <div className="brand">
             <div className="brand-badge">G</div>
             <div className="brand-title">GSquare Deal Review Dashboard</div>
           </div>
         </div>
-        <div className="controls">
-          {/* NEW: Theme toggle cycles Auto â†’ Light â†’ Dark */}
-          <button className="btn dark" onClick={toggleTheme} aria-label="Toggle theme">
-            {themeIcon} Theme: {themeLabel}
-          </button>
+        <div className="controls desktop-controls">
 
           <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={onAudioSelected} />
           <input ref={textInputRef} type="file" accept=".txt" style={{ display: 'none' }} onChange={onTextSelected} />
 
           <button className="btn ghost" onClick={onChooseAudio}>Choose Audio</button>
-          <button className="btn primary" onClick={transcribeAudio} disabled={!canTranscribe}>{isTranscribing ? 'Transcribingâ€¦' : 'Transcribe Audio'}</button>
+          <button className="btn primary" onClick={transcribeAudio} disabled={!canTranscribe}>{isTranscribing ? 'Transcribing…' : 'Transcribe Audio'}</button>
           <button className="btn ghost" onClick={onChooseText}>Choose .txt</button>
 
-          <button className="btn primary" onClick={scoreTranscript} disabled={!transcript || isReviewing}>{isReviewing ? 'Scoringâ€¦' : 'Score Transcript'}</button>
-          <button className="btn primary" onClick={generateFinalReport} disabled={!canFinalize}>{isFinalizing ? 'Generatingâ€¦' : 'Generate Report'}</button>
+          <button className="btn primary" onClick={scoreTranscript} disabled={!canScore}>{isReviewing ? 'Scoring…' : 'Score Transcript'}</button>
+          <button className="btn primary" onClick={generateFinalReport} disabled={!canFinalize}>{isFinalizing ? 'Generating…' : 'Generate Report'}</button>
         </div>
       </header>
 
       <main className="dash-main">
+        {successMessage && (
+          <div className="status-banner status-success">
+            <span className="status-dot" aria-hidden="true" />
+            {successMessage}
+          </div>
+        )}
+
+        {error && (
+          <div className="status-banner status-error" role="alert">
+            <span className="status-dot status-dot-error" aria-hidden="true" />
+            {error}
+          </div>
+        )}
+
+        <div
+          className={`drop-zone ${isDragActive ? 'drag-active' : ''}`}
+          onClick={(e) => { if (e.altKey) { onChooseText() } else { onChooseAudio() } }}
+          title="Click to choose Audio (Alt+Click for .txt)"
+          onDragEnter={handleDragOver}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleFileDrop}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChooseAudio() } }}
+          aria-label="Upload area: click to choose audio, Alt+Click for text"
+        >
+          <div className="drop-icon">Upload</div>
+          <div className="drop-text">Drag & drop audio or .txt files here</div>
+          <div className="drop-sub">Prefer buttons above? They still work the same.</div>
+        </div>
+
+        {/* Mobile controls: show below uploader on small screens */}
+        <div className="mobile-controls">
+          <div className="mobile-controls-row uploaders">
+            <button className="btn ghost" onClick={onChooseAudio}>Choose Audio</button>
+            <button className="btn ghost" onClick={onChooseText}>Choose .txt</button>
+          </div>
+          <div className="mobile-controls-row actions">
+            <button className="btn primary" onClick={transcribeAudio} disabled={!canTranscribe}>{isTranscribing ? 'Transcribing…' : 'Transcribe'}</button>
+            <button className="btn primary" onClick={scoreTranscript} disabled={!canScore}>{isReviewing ? 'Scoring…' : 'Score'}</button>
+            <button className="btn primary" onClick={generateFinalReport} disabled={!canFinalize}>{isFinalizing ? 'Generating…' : 'Report'}</button>
+          </div>
+        </div>
+
         <div className="main-grid">
           {/* Row 1: Overall Score, Transcript, Deal Info */}
           <section className="tile tile-main">
@@ -644,7 +737,13 @@ function App() {
       <div className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
         <div className="sidebar-header">
           <div className="sidebar-title">
-            <div className="sidebar-icon">📊</div>
+            <div className="sidebar-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="12" width="4" height="8"></rect>
+                <rect x="10" y="8" width="4" height="12"></rect>
+                <rect x="17" y="4" width="4" height="16"></rect>
+              </svg>
+            </div>
             <h3>Deal History</h3>
           </div>
           <button className="sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close sidebar">
@@ -676,7 +775,7 @@ function App() {
                 <polyline points="1 20 1 14 7 14"></polyline>
                 <path d="m3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
               </svg>
-              {isFetchingDeals ? 'Refreshing…' : 'Refresh'}
+              {isFetchingDeals ? 'Refreshingâ€¦' : 'Refresh'}
             </button>
           </div>
           <div className="deals-list">
@@ -696,7 +795,12 @@ function App() {
             ))}
             {(!deals || deals.length === 0) && (
               <div className="empty-state">
-                <div className="empty-icon">📋</div>
+                <div className="empty-icon" aria-hidden="true">
+                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 19.5V5a2 2 0 0 1 2-2h8l6 6v10.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5z"></path>
+                    <polyline points="14 3 14 8 19 8"></polyline>
+                  </svg>
+                </div>
                 <div className="empty-text">No deals yet</div>
                 <div className="empty-subtext">Start by analyzing your first call</div>
               </div>
