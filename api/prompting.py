@@ -12,8 +12,9 @@ SYSTEM_PROMPT = (
 	"You are a precise call evaluator. Score sales/support calls strictly against the provided rubric. "
 	"Be consistent and objective in your scoring. "
 	"Only return valid JSON following the exact response schema. "
-	"Use whole numbers for points_awarded. "
-	"Be conservative in scoring - award points only when criteria are clearly met."
+	"For each criterion, set points_awarded to one of: 'bad', 'neutral', or 'good' based on transcript evidence. "
+	"The system will map these to numeric points as: bad=0, neutral=int(max_points/2), good=max_points. "
+	"Select 'good' when the criterion is clearly met with explicit evidence; select 'neutral' when partially met; otherwise 'bad'."
 )
 
 
@@ -29,25 +30,26 @@ def build_user_prompt(transcript: str, rubric: Rubric) -> str:
 		f"Rubric Title: {rubric.title}\n"
 		f"Total Points: {rubric.total_points}\n"
 		"Scoring Guidelines:\n"
-		"- Award points only when criteria are clearly demonstrated\n"
-		"- Use whole numbers (0, 1, 2, etc.) for points_awarded\n"
-		"- Be consistent and objective\n"
-		"- If evidence is unclear or missing, award 0 points\n"
-		"- Provide specific rationale based on transcript content\n\n"
+		"- For each criterion, set points_awarded to 'bad' | 'neutral' | 'good'\n"
+		"  - bad: insufficient or missing evidence (maps to 0)\n"
+		"  - neutral: partially addressed (maps to int(max_points/2))\n"
+		"  - good: fully addressed with clear evidence (maps to max_points)\n"
+		"- Be consistent and objective; if evidence is unclear, choose 'bad'\n"
+		"- Provide a concise rationale with specific quotes or references from the transcript\n\n"
 		"Criteria:\n" + "\n".join(criteria_lines) +
 		"\n\nTranscript:\n" + transcript +
 		"\n\nReturn ONLY valid JSON with this exact schema:\n"
 		"{\n"
 		'  "rubric_title": "string",\n'
 		'  "total_points": number,\n'
-		'  "total_score": number (sum of all points_awarded),\n'
+		'  "total_score": number (sum after mapping each points_awarded),\n'
 		'  "criteria": [\n'
 		'    {\n'
 		'      "id": "string",\n'
 		'      "name": "string",\n'
 		'      "description": "string",\n'
 		'      "max_points": number,\n'
-		'      "points_awarded": number (0 to max_points),\n'
+		'      "points_awarded": "bad" | "neutral" | "good",\n'
 		'      "rationale": "string"\n'
 		'    }\n'
 		'  ],\n'

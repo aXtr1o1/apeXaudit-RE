@@ -171,6 +171,21 @@ def _get_content_hash(content: str) -> str:
     """Generate hash for text content"""
     return hashlib.sha256(content.encode('utf-8')).hexdigest()
 
+def _hash_for_analysis(text: str, rubric: Rubric | None, schema_version: str = "v2-points-bucket") -> str:
+    """Stable hash for analysis cache that includes rubric + schema version to avoid stale caches."""
+    h = hashlib.sha256()
+    h.update(text.encode('utf-8'))
+    h.update(b"|")
+    if rubric is not None:
+        try:
+            h.update(rubric.model_dump_json().encode('utf-8'))
+        except Exception:
+            # minimal fallback
+            h.update(str(rubric.total_points if hasattr(rubric, 'total_points') else '').encode('utf-8'))
+    h.update(b"|")
+    h.update(schema_version.encode('utf-8'))
+    return h.hexdigest()
+
 def _get_cached_transcription(file_hash: str) -> Optional[Dict]:
     """Get cached transcription result"""
     conn = sqlite3.connect('deal_reviews.db')
@@ -980,7 +995,9 @@ async def review_deal(req: DealReviewRequest):
     
     try:
         # Generate content hash for caching
-        content_hash = _get_content_hash(req.text)
+        cfg = get_default_config()
+        rubric = _load_rubric(cfg.rubric_path)
+        content_hash = _hash_for_analysis(req.text, rubric)
         
         # Check cache first
         cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "deal_review")
@@ -989,10 +1006,7 @@ async def review_deal(req: DealReviewRequest):
             cached_result["cached"] = True
             return JSONResponse(cached_result)
         
-        cfg = get_default_config()
-        rubric = _load_rubric(cfg.rubric_path)
         grader = _make_grader()
-        
         review = _analyze_deal_transcript(req.text, req.deal_info, rubric, grader)
         _save_deal_review(review, req.deal_info)
         
@@ -1015,7 +1029,9 @@ async def final_report(req: DealReviewRequest):
     logger.info(f"Generating final report for deal_id: {req.deal_info.deal_id}")
     try:
         # Generate content hash for caching
-        content_hash = _get_content_hash(req.text)
+        cfg = get_default_config()
+        rubric = _load_rubric(cfg.rubric_path)
+        content_hash = _hash_for_analysis(req.text, rubric)
         
         # Check cache first
         cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "final_report")
@@ -1024,7 +1040,6 @@ async def final_report(req: DealReviewRequest):
             cached_result["cached"] = True
             return JSONResponse(cached_result)
         
-        cfg = get_default_config()
         grader = _make_grader()
         report = _generate_final_report(req.text, req.deal_info, grader)
         
@@ -1058,11 +1073,27 @@ async def final_report_audio(
         tmp_dir = Path(".tmp_audio")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         audio_path = tmp_dir / file.filename
-        with audio_path.open("wb") as f_out:
-            f_out.write(await file.read())
 
-        asr = transcribe_audio_file(audio_path)
-        transcript_text = segments_to_transcript_text(asr.segments)
+        # Read file once and compute hash for caching
+        file_content = await file.read()
+        file_hash = _get_file_hash(file_content)
+
+        # Write to disk for downstream audio processing
+        with audio_path.open("wb") as f_out:
+            f_out.write(file_content)
+
+        # Transcription: use cache if available
+        cached_tx = _get_cached_transcription(file_hash)
+        if cached_tx:
+            transcript_text = cached_tx.get("transcript", "")
+            language_code = cached_tx.get("language_code", "")
+            # We still need diarized segments for metrics/stripping; run ASR but skip text assembly cost by reusing transcript_text
+            asr = transcribe_audio_file(audio_path)
+        else:
+            asr = transcribe_audio_file(audio_path)
+            transcript_text = segments_to_transcript_text(asr.segments)
+            language_code = asr.language_code
+            _cache_transcription(file_hash, file.filename, transcript_text, language_code)
 
         deal_info = DealInfo(
             deal_id=deal_id,
@@ -1075,9 +1106,25 @@ async def final_report_audio(
         if transcript and transcript.strip():
             cfg = get_default_config()
             grader = _make_grader()
-            report = _generate_final_report(transcript, deal_info, grader)
+            # Cache on transcript content for final report
+            content_hash = _hash_for_analysis(transcript, _load_rubric(cfg.rubric_path), "final-report")
+            cached = _get_cached_analysis(content_hash, "final_report", deal_info.deal_id)
+            if cached:
+                report_payload = cached
+            else:
+                report = _generate_final_report(transcript, deal_info, grader)
+                report_payload = report.model_dump()
+                _cache_analysis(content_hash, deal_info.deal_id, "final_report", report_payload)
         else:
-            report = _generate_audio_only_report(asr.segments, deal_info)
+            # Audio-only report: cache by audio file hash to avoid recompute for same upload
+            content_hash = f"audio-only|{file_hash}"
+            cached = _get_cached_analysis(content_hash, "final_report_audio", deal_info.deal_id)
+            if cached:
+                report_payload = cached
+            else:
+                report = _generate_audio_only_report(asr.segments if 'asr' in locals() else [], deal_info)
+                report_payload = report.model_dump()
+                _cache_analysis(content_hash, deal_info.deal_id, "final_report_audio", report_payload)
         # Compute audio metrics and identify poor segments for stripping
         metrics = _compute_audio_metrics(asr.segments)
         agent_id = agent_speaker_id or _choose_agent_speaker_id(metrics)
@@ -1253,7 +1300,8 @@ async def final_report_audio(
             audio_sentiment, text_emotion_label, audio_weight, text_weight
         )
 
-        payload = report.model_dump()
+        # Start with report payload (from cache or fresh)
+        payload = report_payload.copy()
         payload.update({
             "call_emotion": consolidated_label,
             "emotion_explanation": emotion_explanation,
