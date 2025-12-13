@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 import math
 from typing import Dict, List, Optional
+from datetime import datetime
 import sqlite3
 import json
 import yaml
@@ -33,7 +34,7 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="GSquare Deal Review API")
+app = FastAPI(title="Empire Deal Review API")
 
 
 # Utilities
@@ -156,11 +157,110 @@ def init_db():
         )
     ''')
     
+    # New comprehensive call records table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS call_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            deal_id TEXT UNIQUE,
+            client_name TEXT,
+            sales_rep TEXT,
+            call_date TIMESTAMP,
+            transcript TEXT,
+            audio_file_path TEXT,
+            -- Scoring data
+            rubric_score INTEGER,
+            rubric_max_score INTEGER,
+            rubric_percentage REAL,
+            overall_score INTEGER,
+            -- Report data (JSON)
+            report_data TEXT,
+            -- Criteria scores (JSON array)
+            criteria_scores TEXT,
+            -- Metadata
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
+    # Index for faster queries
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_call_records_sales_rep 
+        ON call_records(sales_rep)
+    ''')
+    
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_call_records_call_date 
+        ON call_records(call_date)
+    ''')
+    
     conn.commit()
     conn.close()
 
 # Initialize database on startup
 init_db()
+
+# Cleanup function to remove non-Lakshmi calls
+def cleanup_non_lakshmi_calls():
+    """Remove all deal reviews and related data except for Lakshmi"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Get all deal_ids that are NOT for Lakshmi
+        cursor.execute('''
+            SELECT deal_id 
+            FROM deal_reviews 
+            WHERE sales_rep != 'Lakshmi' OR sales_rep IS NULL
+        ''')
+        
+        deal_ids_to_delete = [row[0] for row in cursor.fetchall()]
+        
+        if not deal_ids_to_delete:
+            return  # Nothing to delete
+        
+        # Delete from child tables first
+        placeholders = ','.join(['?'] * len(deal_ids_to_delete))
+        
+        # Delete criteria scores
+        cursor.execute(f'''
+            DELETE FROM deal_criteria_scores 
+            WHERE deal_id IN ({placeholders})
+        ''', deal_ids_to_delete)
+        
+        # Delete comments
+        cursor.execute(f'''
+            DELETE FROM deal_comments 
+            WHERE deal_id IN ({placeholders})
+        ''', deal_ids_to_delete)
+        
+        # Delete from analysis_cache
+        cursor.execute(f'''
+            DELETE FROM analysis_cache 
+            WHERE deal_id IN ({placeholders})
+        ''', deal_ids_to_delete)
+        
+        # Finally, delete from deal_reviews
+        cursor.execute(f'''
+            DELETE FROM deal_reviews 
+            WHERE deal_id IN ({placeholders})
+        ''', deal_ids_to_delete)
+        
+        # Also delete any records where sales_rep is NULL or empty
+        cursor.execute('''
+            DELETE FROM deal_reviews 
+            WHERE sales_rep IS NULL OR sales_rep = ''
+        ''')
+        
+        conn.commit()
+        print(f"Database cleanup: Removed {len(deal_ids_to_delete)} non-Lakshmi deals")
+    except Exception as e:
+        conn.rollback()
+        print(f"Error during database cleanup: {e}")
+    finally:
+        conn.close()
+
+# Run cleanup on startup to remove non-Lakshmi calls
+cleanup_non_lakshmi_calls()
 
 # Cache utility functions
 def _get_file_hash(file_content: bytes) -> str:
@@ -745,6 +845,138 @@ def _summarize_audio_features(audio_path: Path) -> Dict:
         return {}
 
 
+def _generate_unified_report(transcript: str, deal_info: DealInfo, grader: TranscriptGrader) -> Dict:
+    """Generate complete report with all analyses in a single optimized flow."""
+    cfg = get_default_config()
+    rubric = _load_rubric(cfg.rubric_path)
+    client = _make_llm_client(cfg.provider, cfg.region, cfg.model_id, cfg.temperature, cfg.max_tokens)
+    
+    # Step 1: Rubric scoring
+    basic_result: EvaluationResult = grader.grade_transcript(
+        transcript, rubric, metadata={"deal_id": deal_info.deal_id, "transcript": transcript}
+    )
+    
+    # Step 2: Combined analysis prompt - get all analyses in one call
+    combined_prompt = f"""Analyze this sales call transcript and provide a comprehensive evaluation.
+
+Transcript:
+{transcript}
+
+Provide a complete analysis in JSON format with the following structure:
+{{
+  "emotion": {{
+    "label": "one of: Happy, Neutral, Frustrated, Confused, Sad, Angry, Excited, Mixed",
+    "confidence": 0.0-1.0,
+    "score": 0-100,
+    "evidence": "short quotes from transcript"
+  }},
+  "agent": {{
+    "score": 0-100,
+    "summary": "4-5 lines with specific details",
+    "strengths": ["strength1", "strength2", ...],
+    "weaknesses": ["weakness1", "weakness2", ...]
+  }},
+  "summary": "4-5 line comprehensive summary of the call",
+  "client": {{
+    "summary": "client perspective summary",
+    "needs": ["need1", "need2", ...],
+    "objections": ["objection1", "objection2", ...],
+    "satisfaction_score": 0-100,
+    "intent": "Proceeding, Undecided, Not Interested, or Unknown",
+    "recommended_actions": ["action1", "action2", ...]
+  }}
+}}
+
+Return ONLY valid JSON, no other text."""
+    
+    # Single LLM call for all analyses
+    combined_raw = client.generate(
+        system="You are a comprehensive call quality analyst. Analyze all aspects of the call in one response.",
+        user=combined_prompt
+    )
+    
+    combined_json = {}
+    try:
+        combined_json = try_load_json(combined_raw)
+    except Exception as e:
+        logger.warning(f"Failed to parse combined analysis: {str(e)}")
+        combined_json = {}
+    
+    # Extract data with fallbacks
+    emotion_data = combined_json.get("emotion", {})
+    agent_data = combined_json.get("agent", {})
+    client_data = combined_json.get("client", {})
+    
+    emotion = EmotionAnalysis(
+        label=str(emotion_data.get("label", "Neutral")),
+        confidence=float(emotion_data.get("confidence", 0.5)),
+        score=int(float(emotion_data.get("score", 60))),
+        evidence=str(emotion_data.get("evidence", ""))[:400]
+    )
+    
+    agent = AgentServiceReport(
+        score=int(float(agent_data.get("score", 0))),
+        summary=str(agent_data.get("summary", "")).strip()[:800],
+        strengths=[str(s) for s in (agent_data.get("strengths") or [])][:6],
+        weaknesses=[str(s) for s in (agent_data.get("weaknesses") or [])][:6],
+    )
+    
+    summary_text = str(combined_json.get("summary", "")).strip()
+    if len(summary_text.splitlines()) > 6:
+        summary_text = "\n".join(summary_text.splitlines()[:6])
+    
+    client_report = ClientReport(
+        summary=str(client_data.get("summary", "")).strip()[:800] or f"Client appears {emotion.label.lower()} with key needs and objections noted.",
+        emotion_label=emotion.label,
+        emotion_confidence=emotion.confidence,
+        needs=[str(x) for x in (client_data.get("needs") or [])][:6],
+        objections=[str(x) for x in (client_data.get("objections") or [])][:6],
+        satisfaction_score=int(float(client_data.get("satisfaction_score", max(50, emotion.score)))) if str(client_data.get("satisfaction_score", "")).strip() else max(50, emotion.score),
+        intent=str(client_data.get("intent", "Undecided")),
+        recommended_actions=[str(x) for x in (client_data.get("recommended_actions") or [])][:6],
+    )
+    
+    # Calculate scores
+    rubric_pct = int(round((basic_result.total_score / basic_result.total_points) * 100)) if basic_result.total_points else 0
+    overall = int(round(rubric_pct * 0.6 + agent.score * 0.3 + emotion.score * 0.1))
+    
+    emotion_explanation = _generate_emotion_explanation(
+        emotion.label, emotion.confidence, 0.7,
+        emotion.label, emotion.label, 0.5, 0.5
+    )
+    
+    final_report = FinalReport(
+        deal_id=deal_info.deal_id,
+        overall_summary=summary_text,
+        overall_score=overall,
+        agent_summary=agent.summary,
+        well_performed_areas=list(agent.strengths or []),
+        areas_for_improvement=list(agent.weaknesses or []),
+        client_summary=client_report.summary,
+        call_emotion=emotion.label,
+        emotion_explanation=emotion_explanation,
+    )
+    
+    # Prepare criteria scores for storage
+    criteria_scores_data = [
+        {
+            "id": c.id,
+            "name": c.name,
+            "points_awarded": c.points_awarded,
+            "max_points": c.max_points
+        }
+        for c in basic_result.criteria
+    ]
+    
+    return {
+        "rubric_result": basic_result.model_dump(),
+        "final_report": final_report.model_dump(),
+        "criteria_scores": criteria_scores_data,
+        "rubric_percentage": rubric_pct,
+        "overall_score": overall
+    }
+
+
 def _generate_final_report(transcript: str, deal_info: DealInfo, grader: TranscriptGrader) -> FinalReport:
     # Reuse rubric scoring
     cfg = get_default_config()
@@ -940,6 +1172,47 @@ def _generate_audio_only_report(segments: List["Segment"], deal_info: DealInfo) 
         emotion_explanation=emotion_explanation,
     )
 
+def _save_call_record(deal_info: DealInfo, transcript: str, unified_result: Dict, audio_file_path: Optional[str] = None):
+    """Save complete call record to database"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        rubric_result = unified_result.get("rubric_result", {})
+        final_report = unified_result.get("final_report", {})
+        criteria_scores = unified_result.get("criteria_scores", [])
+        
+        cursor.execute('''
+            INSERT OR REPLACE INTO call_records 
+            (deal_id, client_name, sales_rep, call_date, transcript, audio_file_path,
+             rubric_score, rubric_max_score, rubric_percentage, overall_score,
+             report_data, criteria_scores, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ''', (
+            deal_info.deal_id,
+            deal_info.client_name,
+            deal_info.sales_rep,
+            deal_info.call_date,
+            transcript,
+            audio_file_path,
+            rubric_result.get("total_score", 0),
+            rubric_result.get("total_points", 100),
+            unified_result.get("rubric_percentage", 0),
+            unified_result.get("overall_score", 0),
+            json.dumps(final_report),
+            json.dumps(criteria_scores)
+        ))
+        
+        conn.commit()
+        logger.info(f"Saved call record for deal_id: {deal_info.deal_id}")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Error saving call record: {str(e)}")
+        raise
+    finally:
+        conn.close()
+
+
 def _save_deal_review(review: DealReviewResult, deal_info: DealInfo):
     """Save deal review to database"""
     conn = sqlite3.connect('deal_reviews.db')
@@ -1000,7 +1273,7 @@ async def review_deal(req: DealReviewRequest):
         content_hash = _hash_for_analysis(req.text, rubric)
         
         # Check cache first
-        cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "deal_review")
+        cached_result = _get_cached_analysis(content_hash, "deal_review", req.deal_info.deal_id)
         if cached_result:
             logger.info(f"Using cached deal review for deal_id: {req.deal_info.deal_id}")
             cached_result["cached"] = True
@@ -1023,6 +1296,214 @@ async def review_deal(req: DealReviewRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/generate-complete-report")
+async def generate_complete_report(req: DealReviewRequest):
+    """Generate complete report with all analyses in a single call and save to database."""
+    logger.info(f"Generating complete report for deal_id: {req.deal_info.deal_id}")
+    try:
+        # Check if record already exists
+        conn = sqlite3.connect('deal_reviews.db')
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM call_records WHERE deal_id = ?', (req.deal_info.deal_id,))
+        existing = cursor.fetchone()
+        conn.close()
+        
+        if existing:
+            # Return existing record
+            columns = ['id', 'deal_id', 'client_name', 'sales_rep', 'call_date', 'transcript', 
+                       'audio_file_path', 'rubric_score', 'rubric_max_score', 'rubric_percentage', 
+                       'overall_score', 'report_data', 'criteria_scores', 'created_at', 'updated_at']
+            record = dict(zip(columns, existing))
+            criteria_data = json.loads(record.get("criteria_scores", "[]"))
+            return JSONResponse({
+                "deal_id": record.get("deal_id"),
+                "transcript": record.get("transcript"),
+                "rubric_result": {
+                    "total_score": record.get("rubric_score", 0),
+                    "total_points": record.get("rubric_max_score", 100),
+                    "criteria": criteria_data
+                },
+                "final_report": json.loads(record.get("report_data", "{}")),
+                "rubric_percentage": record.get("rubric_percentage", 0),
+                "overall_score": record.get("overall_score", 0),
+                "criteria_scores": criteria_data,
+                "cached": True
+            })
+        
+        # Generate new report
+        grader = _make_grader()
+        unified_result = _generate_unified_report(req.text, req.deal_info, grader)
+        
+        # Save to database
+        _save_call_record(req.deal_info, req.text, unified_result)
+        
+        # Return complete result
+        result = {
+            "deal_id": req.deal_info.deal_id,
+            "transcript": req.text,
+            **unified_result,
+            "cached": False
+        }
+        
+        logger.info(f"Complete report generated and saved for deal_id: {req.deal_info.deal_id}")
+        return JSONResponse(result)
+    except Exception as e:
+        logger.error(f"Complete report generation failed for deal_id {req.deal_info.deal_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/call-records")
+async def get_call_records(
+    sales_rep: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0
+):
+    """Retrieve call records from database"""
+    try:
+        conn = sqlite3.connect('deal_reviews.db')
+        cursor = conn.cursor()
+        
+        if sales_rep:
+            cursor.execute('''
+                SELECT * FROM call_records 
+                WHERE sales_rep = ? 
+                ORDER BY created_at DESC 
+                LIMIT ? OFFSET ?
+            ''', (sales_rep, limit, offset))
+        else:
+            cursor.execute('''
+                SELECT * FROM call_records 
+                ORDER BY created_at DESC 
+                LIMIT ? OFFSET ?
+            ''', (limit, offset))
+        
+        records = cursor.fetchall()
+        columns = ['id', 'deal_id', 'client_name', 'sales_rep', 'call_date', 'transcript', 
+                   'audio_file_path', 'rubric_score', 'rubric_max_score', 'rubric_percentage', 
+                   'overall_score', 'report_data', 'criteria_scores', 'created_at', 'updated_at']
+        
+        result = []
+        for record in records:
+            record_dict = dict(zip(columns, record))
+            result.append({
+                "id": record_dict["id"],
+                "deal_id": record_dict["deal_id"],
+                "client_name": record_dict["client_name"],
+                "sales_rep": record_dict["sales_rep"],
+                "call_date": record_dict["call_date"],
+                "transcript": record_dict["transcript"],
+                "rubric_score": record_dict["rubric_score"],
+                "rubric_max_score": record_dict["rubric_max_score"],
+                "rubric_percentage": record_dict["rubric_percentage"],
+                "overall_score": record_dict["overall_score"],
+                "final_report": json.loads(record_dict["report_data"] or "{}"),
+                "criteria_scores": json.loads(record_dict["criteria_scores"] or "[]"),
+                "created_at": record_dict["created_at"],
+                "updated_at": record_dict["updated_at"]
+            })
+        
+        # Get total count
+        if sales_rep:
+            cursor.execute('SELECT COUNT(*) FROM call_records WHERE sales_rep = ?', (sales_rep,))
+        else:
+            cursor.execute('SELECT COUNT(*) FROM call_records')
+        total = cursor.fetchone()[0]
+        
+        conn.close()
+        
+        return JSONResponse({
+            "records": result,
+            "total": total,
+            "limit": limit,
+            "offset": offset
+        })
+    except Exception as e:
+        logger.error(f"Error retrieving call records: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/call-records/{deal_id}")
+async def get_call_record(deal_id: str):
+	"""Get a specific call record by deal_id"""
+	try:
+		conn = sqlite3.connect('deal_reviews.db')
+		cursor = conn.cursor()
+		cursor.execute('SELECT * FROM call_records WHERE deal_id = ?', (deal_id,))
+		record = cursor.fetchone()
+		conn.close()
+		
+		if not record:
+			raise HTTPException(status_code=404, detail="Call record not found")
+		
+		columns = ['id', 'deal_id', 'client_name', 'sales_rep', 'call_date', 'transcript', 
+		           'audio_file_path', 'rubric_score', 'rubric_max_score', 'rubric_percentage', 
+		           'overall_score', 'report_data', 'criteria_scores', 'created_at', 'updated_at']
+		record_dict = dict(zip(columns, record))
+		
+		return JSONResponse({
+			"id": record_dict["id"],
+			"deal_id": record_dict["deal_id"],
+			"client_name": record_dict["client_name"],
+			"sales_rep": record_dict["sales_rep"],
+			"call_date": record_dict["call_date"],
+			"transcript": record_dict["transcript"],
+			"rubric_score": record_dict["rubric_score"],
+			"rubric_max_score": record_dict["rubric_max_score"],
+			"rubric_percentage": record_dict["rubric_percentage"],
+			"overall_score": record_dict["overall_score"],
+			"final_report": json.loads(record_dict["report_data"] or "{}"),
+			"criteria_scores": json.loads(record_dict["criteria_scores"] or "[]"),
+			"created_at": record_dict["created_at"],
+			"updated_at": record_dict["updated_at"]
+		})
+	except HTTPException:
+		raise
+	except Exception as e:
+		logger.error(f"Error retrieving call record: {str(e)}")
+		raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/call-records/stats/averages")
+async def get_average_stats(sales_rep: Optional[str] = None):
+    """Get average statistics for call records"""
+    try:
+        conn = sqlite3.connect('deal_reviews.db')
+        cursor = conn.cursor()
+        
+        if sales_rep:
+            cursor.execute('''
+                SELECT 
+                    AVG(rubric_percentage) as avg_rubric_percentage,
+                    AVG(overall_score) as avg_overall_score,
+                    COUNT(*) as total_calls,
+                    AVG(rubric_score) as avg_rubric_score
+                FROM call_records 
+                WHERE sales_rep = ?
+            ''', (sales_rep,))
+        else:
+            cursor.execute('''
+                SELECT 
+                    AVG(rubric_percentage) as avg_rubric_percentage,
+                    AVG(overall_score) as avg_overall_score,
+                    COUNT(*) as total_calls,
+                    AVG(rubric_score) as avg_rubric_score
+                FROM call_records
+            ''')
+        
+        result = cursor.fetchone()
+        conn.close()
+        
+        return JSONResponse({
+            "avg_rubric_percentage": round(result[0] or 0, 2),
+            "avg_overall_score": round(result[1] or 0, 2),
+            "total_calls": result[2] or 0,
+            "avg_rubric_score": round(result[3] or 0, 2)
+        })
+    except Exception as e:
+        logger.error(f"Error calculating averages: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/final-report")
 async def final_report(req: DealReviewRequest):
     """Generate a concise final report: summary + aspect scores (emotion, agent) with caching."""
@@ -1034,7 +1515,7 @@ async def final_report(req: DealReviewRequest):
         content_hash = _hash_for_analysis(req.text, rubric)
         
         # Check cache first
-        cached_result = _get_cached_analysis(content_hash, req.deal_info.deal_id, "final_report")
+        cached_result = _get_cached_analysis(content_hash, "final_report", req.deal_info.deal_id)
         if cached_result:
             logger.info(f"Using cached final report for deal_id: {req.deal_info.deal_id}")
             cached_result["cached"] = True
@@ -1101,20 +1582,19 @@ async def final_report_audio(
             sales_rep=sales_rep,
             call_date=call_date
         )
+        # Use transcript from form if provided, otherwise use transcribed text
+        final_transcript = transcript.strip() if transcript and transcript.strip() else transcript_text
+        
         # If transcript provided by client, generate a richer text-informed report.
         # Otherwise fallback to audio-only report.
-        if transcript and transcript.strip():
+        if final_transcript and len(final_transcript) > 50:  # Has meaningful transcript
             cfg = get_default_config()
             grader = _make_grader()
-            # Cache on transcript content for final report
-            content_hash = _hash_for_analysis(transcript, _load_rubric(cfg.rubric_path), "final-report")
-            cached = _get_cached_analysis(content_hash, "final_report", deal_info.deal_id)
-            if cached:
-                report_payload = cached
-            else:
-                report = _generate_final_report(transcript, deal_info, grader)
-                report_payload = report.model_dump()
-                _cache_analysis(content_hash, deal_info.deal_id, "final_report", report_payload)
+            # Use unified report generation and save to database
+            unified_result = _generate_unified_report(final_transcript, deal_info, grader)
+            report_payload = unified_result.get("final_report", {})
+            # Save to database
+            _save_call_record(deal_info, final_transcript, unified_result, str(audio_path))
         else:
             # Audio-only report: cache by audio file hash to avoid recompute for same upload
             content_hash = f"audio-only|{file_hash}"
@@ -1519,3 +1999,577 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
 
 """Validation is merged into review responses. No separate endpoint needed."""
+
+# Dashboard endpoints
+@app.get("/dashboard/stats")
+async def get_dashboard_stats():
+    """Get dashboard statistics: total calls, average score, pass percentage"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('''
+            SELECT 
+                COUNT(*) as total_calls,
+                AVG(rubric_percentage) as avg_score,
+                COUNT(CASE WHEN rubric_percentage >= 60 THEN 1 END) as passed_calls
+            FROM call_records
+        ''')
+        
+        row = cursor.fetchone()
+        total_calls = row[0] or 0
+        avg_score = round(row[1] or 0, 1)
+        passed_calls = row[2] or 0
+        pass_percentage = round((passed_calls / total_calls * 100) if total_calls > 0 else 0, 1)
+        
+        return JSONResponse({
+            "total_calls": total_calls,
+            "average_score": avg_score,
+            "pass_percentage": pass_percentage
+        })
+    finally:
+        conn.close()
+
+@app.get("/dashboard/performance")
+async def get_dashboard_performance():
+    """Get monthly performance data for chart"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Get last 5 months of data
+        cursor.execute('''
+            SELECT 
+                strftime('%Y-%m', call_date) as month,
+                AVG(rubric_percentage) as avg_score
+            FROM call_records
+            WHERE call_date IS NOT NULL
+            GROUP BY strftime('%Y-%m', call_date)
+            ORDER BY month DESC
+            LIMIT 5
+        ''')
+        
+        rows = cursor.fetchall()
+        
+        # Map to month names and reverse to show oldest first
+        month_names = ['Jan', 'Feb', 'March', 'April', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+        data = []
+        
+        for row in reversed(rows):
+            month_str = row[0]  # YYYY-MM format
+            try:
+                year, month = month_str.split('-')
+                month_idx = int(month) - 1
+                month_name = month_names[month_idx] if 0 <= month_idx < 12 else month_str
+            except:
+                month_name = month_str
+            data.append({
+                "month": month_name,
+                "score": round(row[1] or 0, 1)
+            })
+        
+        # If we have less than 5 months, pad with zeros or use default months
+        if len(data) < 5:
+            default_months = ['Jan', 'Feb', 'March', 'April', 'May']
+            existing_months = [d['month'] for d in data]
+            for i, month in enumerate(default_months[-5:]):
+                if month not in existing_months:
+                    data.insert(i, {"month": month, "score": 0})
+            data = data[-5:]
+        
+        return JSONResponse(data)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/executives")
+async def get_executive_scoreboard():
+    """Get executive scoreboard ranked by average score"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('''
+            SELECT 
+                sales_rep as name,
+                AVG(rubric_percentage) as avg_score,
+                COUNT(*) as call_count
+            FROM call_records
+            WHERE sales_rep IS NOT NULL AND sales_rep != ''
+            GROUP BY sales_rep
+            HAVING call_count > 0
+            ORDER BY avg_score DESC
+            LIMIT 10
+        ''')
+        
+        rows = cursor.fetchall()
+        executives = []
+        
+        for idx, row in enumerate(rows, 1):
+            executives.append({
+                "name": row[0] or "Unknown",
+                "rank": idx,
+                "score": round(row[1] or 0, 1)
+            })
+        
+        return JSONResponse(executives)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/call-recordings")
+async def get_latest_call_recordings(limit: int = 10):
+    """Get latest call recordings from call_records table"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('''
+            SELECT 
+                deal_id,
+                sales_rep,
+                call_date,
+                transcript,
+                overall_score,
+                created_at
+            FROM call_records
+            WHERE sales_rep IS NOT NULL AND sales_rep != ''
+            ORDER BY created_at DESC
+            LIMIT ?
+        ''', (limit,))
+        
+        rows = cursor.fetchall()
+        recordings = []
+        
+        for row in rows:
+            # Calculate duration from transcript (rough estimate: ~150 words per minute)
+            transcript_text = row[3] or ""
+            word_count = len(transcript_text.split())
+            estimated_minutes = max(1, round(word_count / 150))
+            
+            # Format date
+            call_date = row[2]  # Use call_date
+            if call_date:
+                try:
+                    if isinstance(call_date, str):
+                        # Try parsing different date formats
+                        for fmt in ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S']:
+                            try:
+                                dt = datetime.strptime(call_date.split()[0], fmt)
+                                break
+                            except:
+                                continue
+                        else:
+                            dt = None
+                    else:
+                        dt = call_date
+                    
+                    if dt:
+                        # Format as "December 4th" style
+                        day = dt.day
+                        month_name = dt.strftime('%B')
+                        suffix = "th"
+                        if day % 10 == 1 and day != 11:
+                            suffix = "st"
+                        elif day % 10 == 2 and day != 12:
+                            suffix = "nd"
+                        elif day % 10 == 3 and day != 13:
+                            suffix = "rd"
+                        date_str = f"{month_name} {day}{suffix}"
+                    else:
+                        date_str = str(call_date)
+                except Exception as e:
+                    date_str = str(call_date) if call_date else "Not specified"
+            else:
+                date_str = "Not specified"
+            
+            # Use deal_id as call record identifier
+            call_record = row[0] or "Unknown"
+            
+            recordings.append({
+                "executive_name": row[1] or "Unknown",
+                "call_record": call_record,
+                "date": date_str,
+                "duration": f"{estimated_minutes}min"
+            })
+        
+        return JSONResponse(recordings)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/charts/pie")
+async def get_pie_chart_data():
+    """Get pie chart data for executive board"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Get data grouped by deal outcome
+        cursor.execute('''
+            SELECT 
+                deal_outcome,
+                COUNT(*) as count
+            FROM deal_reviews
+            WHERE deal_outcome IS NOT NULL
+            GROUP BY deal_outcome
+        ''')
+        
+        rows = cursor.fetchall()
+        data = []
+        colors = {
+            'closed': '#ff6b9d',
+            'not_closed': '#ff8c42',
+            'pending': '#4ecdc4'
+        }
+        
+        for row in rows:
+            outcome = row[0] or 'unknown'
+            count = row[1] or 0
+            data.append({
+                "label": outcome,
+                "value": count,
+                "color": colors.get(outcome, '#999999')
+            })
+        
+        return JSONResponse(data)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/charts/bar")
+async def get_bar_chart_data():
+    """Get bar chart data for executive board"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Get top executives with their scores
+        cursor.execute('''
+            SELECT 
+                sales_rep,
+                AVG(rubric_percentage) as avg_score
+            FROM call_records
+            WHERE sales_rep IS NOT NULL AND sales_rep != ''
+            GROUP BY sales_rep
+            ORDER BY avg_score DESC
+            LIMIT 19
+        ''')
+        
+        rows = cursor.fetchall()
+        data = []
+        colors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da']
+        
+        for idx, row in enumerate(rows):
+            data.append({
+                "index": idx,
+                "name": row[0] or 'Unknown',
+                "score": round(row[1] or 0, 1),
+                "color": colors[idx % len(colors)]
+            })
+        
+        return JSONResponse(data)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/call-recordings/all")
+async def get_all_call_recordings(agent: str = None):
+    """Get all call recordings for Executive Board history, optionally filtered by agent"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Build query with optional agent filter
+        query = '''
+            SELECT 
+                deal_id,
+                sales_rep,
+                call_date,
+                transcript,
+                overall_score,
+                rubric_max_score,
+                created_at
+            FROM call_records
+            WHERE sales_rep IS NOT NULL AND sales_rep != ''
+        '''
+        params = []
+        
+        if agent and agent != 'All':
+            query += ' AND sales_rep = ?'
+            params.append(agent)
+        
+        query += ' ORDER BY created_at DESC'
+        
+        cursor.execute(query, params)
+        
+        rows = cursor.fetchall()
+        recordings = []
+        
+        for row in rows:
+            # Calculate duration from transcript (rough estimate: ~150 words per minute)
+            transcript_text = row[3] or ""
+            word_count = len(transcript_text.split())
+            estimated_minutes = max(1, round(word_count / 150))
+            
+            # Format date
+            call_date = row[2]
+            if call_date:
+                try:
+                    if isinstance(call_date, str):
+                        for fmt in ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S']:
+                            try:
+                                dt = datetime.strptime(call_date.split()[0], fmt)
+                                break
+                            except:
+                                continue
+                        else:
+                            dt = None
+                    else:
+                        dt = call_date
+                    
+                    if dt:
+                        day = dt.day
+                        month_name = dt.strftime('%B')
+                        suffix = "th"
+                        if day % 10 == 1 and day != 11:
+                            suffix = "st"
+                        elif day % 10 == 2 and day != 12:
+                            suffix = "nd"
+                        elif day % 10 == 3 and day != 13:
+                            suffix = "rd"
+                        date_str = f"{month_name} {day}{suffix}"
+                    else:
+                        date_str = str(call_date)
+                except Exception as e:
+                    date_str = str(call_date) if call_date else "Not specified"
+            else:
+                date_str = "Not specified"
+            
+            call_record = row[0] or "Unknown"
+            
+            recordings.append({
+                "executive_name": row[1] or "Unknown",
+                "call_record": call_record,
+                "date": date_str,
+                "duration": f"{estimated_minutes}min",
+                "deal_id": call_record,
+                "sales_rep": row[1] or "Unknown"
+            })
+        
+        return JSONResponse(recordings)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/filters/agents")
+async def get_agents_list():
+    """Get list of all agents for filter dropdown"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('''
+            SELECT DISTINCT sales_rep
+            FROM call_records
+            WHERE sales_rep IS NOT NULL AND sales_rep != ''
+            ORDER BY sales_rep
+        ''')
+        
+        agents = [row[0] for row in cursor.fetchall()]
+        return JSONResponse(agents)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/filters/teams")
+async def get_teams_list():
+    """Get list of all teams for filter dropdown"""
+    # For now, return empty list since team field doesn't exist in schema
+    # This can be extended later when team field is added
+    return JSONResponse([])
+
+@app.get("/dashboard/charts/pie/filtered")
+async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optional[str] = None):
+    """Get pie chart data (main categories average) with filters"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Category mapping
+        category_map = {
+            'Greetings': ['Greeting & Introduced Self', 'Brand Intro', 'Purpose of Call', 'Reaching Decision Maker/RPC'],
+            'Project Knowledge': ['Effective Probing', 'Project Knowledge', 'Objection Handling', 'Follow Up'],
+            'Process Knowledge': ['Call Control', 'Disposition'],
+            'Soft Skills': ['Enthusiasm', 'Active Listening', 'Confidence', 'Professional', 'Language and Grammar', 'Clarity of Speech', 'Tone and Voice Modulation'],
+            'Closing': ['Thanking Customer', 'Closing Script']
+        }
+        
+        # Build WHERE clause for filters
+        where_clauses = []
+        params = []
+        
+        if agent:
+            where_clauses.append("dr.sales_rep = ?")
+            params.append(agent)
+        
+        # Team filter would go here when team field is added
+        # if team:
+        #     where_clauses.append("dr.team = ?")
+        #     params.append(team)
+        
+        where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+        
+        # Get all deal_ids matching filters
+        cursor.execute(f'''
+            SELECT DISTINCT deal_id
+            FROM deal_reviews dr
+            WHERE {where_sql}
+        ''', params)
+        
+        deal_ids = [row[0] for row in cursor.fetchall()]
+        
+        if not deal_ids:
+            return JSONResponse([])
+        
+        # Get criteria scores for these deals - calculate percentage per call then average
+        placeholders = ','.join(['?'] * len(deal_ids))
+        cursor.execute(f'''
+            SELECT deal_id, criteria_name, score, max_score
+            FROM deal_criteria_scores
+            WHERE deal_id IN ({placeholders})
+            ORDER BY deal_id, criteria_name
+        ''', deal_ids)
+        
+        criteria_rows = cursor.fetchall()
+        
+        # Group by deal_id first, then calculate category percentages per call
+        deals_data = {}
+        for row in criteria_rows:
+            deal_id = row[0]
+            criteria_name = row[1]
+            score = row[2] or 0
+            max_score = row[3] or 0
+            
+            if deal_id not in deals_data:
+                deals_data[deal_id] = {cat: {'score': 0, 'max_score': 0} for cat in category_map.keys()}
+            
+            # Find which category this criteria belongs to
+            for category, criteria_list in category_map.items():
+                if any(crit in criteria_name for crit in criteria_list):
+                    deals_data[deal_id][category]['score'] += score
+                    deals_data[deal_id][category]['max_score'] += max_score
+                    break
+        
+        # Calculate percentage for each category in each call, then average
+        category_percentages = {cat: [] for cat in category_map.keys()}
+        for deal_id, categories in deals_data.items():
+            for category, totals in categories.items():
+                if totals['max_score'] > 0:
+                    percentage = (totals['score'] / totals['max_score']) * 100
+                    category_percentages[category].append(percentage)
+        
+        # Calculate averages and format data
+        data = []
+        colors = {
+            'Greetings': '#ff6b9d',
+            'Project Knowledge': '#4ecdc4',
+            'Process Knowledge': '#95e1d3',
+            'Soft Skills': '#f38181',
+            'Closing': '#aa96da'
+        }
+        
+        for category, percentages in category_percentages.items():
+            if percentages:
+                avg_percentage = sum(percentages) / len(percentages)
+                data.append({
+                    "label": category,
+                    "value": round(avg_percentage, 1),
+                    "color": colors.get(category, '#999999')
+                })
+        
+        return JSONResponse(data)
+    finally:
+        conn.close()
+
+@app.get("/dashboard/charts/bar/filtered")
+async def get_filtered_bar_chart_data(agent: Optional[str] = None, team: Optional[str] = None):
+    """Get bar chart data (subcategories average) with filters"""
+    conn = sqlite3.connect('deal_reviews.db')
+    cursor = conn.cursor()
+    
+    try:
+        # Build WHERE clause for filters
+        where_clauses = []
+        params = []
+        
+        if agent:
+            where_clauses.append("dr.sales_rep = ?")
+            params.append(agent)
+        
+        # Team filter would go here when team field is added
+        # if team:
+        #     where_clauses.append("dr.team = ?")
+        #     params.append(team)
+        
+        where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+        
+        # Get all deal_ids matching filters
+        cursor.execute(f'''
+            SELECT DISTINCT deal_id
+            FROM deal_reviews dr
+            WHERE {where_sql}
+        ''', params)
+        
+        deal_ids = [row[0] for row in cursor.fetchall()]
+        
+        if not deal_ids:
+            return JSONResponse([])
+        
+        # Get criteria scores for these deals - calculate percentage per call then average
+        placeholders = ','.join(['?'] * len(deal_ids))
+        cursor.execute(f'''
+            SELECT criteria_name, score, max_score
+            FROM deal_criteria_scores
+            WHERE deal_id IN ({placeholders})
+        ''', deal_ids)
+        
+        criteria_rows = cursor.fetchall()
+        
+        # Group by criteria_name and calculate average percentage
+        criteria_data = {}
+        for row in criteria_rows:
+            criteria_name = row[0]
+            score = row[1] or 0
+            max_score = row[2] or 0
+            
+            if criteria_name not in criteria_data:
+                criteria_data[criteria_name] = {'percentages': [], 'count': 0}
+            
+            if max_score > 0:
+                percentage = (score / max_score) * 100
+                criteria_data[criteria_name]['percentages'].append(percentage)
+                criteria_data[criteria_name]['count'] += 1
+        
+        # Calculate averages
+        data = []
+        colors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da', '#c7ceea', '#ffd3a5', '#fd9853']
+        
+        for idx, (criteria_name, values) in enumerate(criteria_data.items()):
+            if values['percentages']:
+                avg_percentage = sum(values['percentages']) / len(values['percentages'])
+                data.append({
+                    "index": idx,
+                    "name": criteria_name,
+                    "score": round(avg_percentage, 1),
+                    "color": colors[idx % len(colors)]
+                })
+        
+        # Sort by score descending
+        data.sort(key=lambda x: x['score'], reverse=True)
+        
+        return JSONResponse(data)
+    finally:
+        conn.close()
+
+@app.post("/admin/cleanup-database")
+async def cleanup_database_endpoint():
+    """Admin endpoint to clean up database - remove all calls except Lakshmi's"""
+    try:
+        cleanup_non_lakshmi_calls()
+        return JSONResponse({"status": "success", "message": "Database cleaned up - only Lakshmi's calls remain"})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cleanup failed: {str(e)}")

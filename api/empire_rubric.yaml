@@ -1,0 +1,174 @@
+title: "Empire Pre-Sales Call — Quality Rubric"
+total_points: 100
+
+criteria:
+  - id: greeting_intro
+    name: "Greeting & Introduced Self"
+    description: "Agent must greet the customer promptly with an appropriate greeting (e.g., 'Good Morning', 'Hello', etc.) and introduce themselves with their name and company. Must confirm they are speaking with the correct customer by asking for their name or confirming the customer name. Look for: immediate greeting after call connects, clear self-introduction with name and company, confirmation of customer name or asking for customer name, professional and courteous tone. Score 'no' if greeting is significantly delayed, introduction is missing or unclear, customer name not confirmed, or agent jumps straight into business without proper greeting."
+    max_points: 2
+    levels:
+      - { label: "Yes", points: 2, descriptors: ["Prompt greeting", "Clear self-introduction with name", "Confirmed or asked for customer name", "Professional and courteous"] }
+      - { label: "No",  points: 0, descriptors: ["Delayed greeting", "Missing or unclear introduction", "No customer name confirmation", "Jumped straight to business"] }
+      - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
+
+  - id: brand_intro
+    name: "Brand Intro"
+    description: "Agent must introduce the brand name (Adityaram Property or Adityaram) to the customer with pride and enthusiasm. Must mention the company name clearly. Should establish credibility as a real estate developer. Look for: brand name clearly mentioned (Adityaram Property or Adityaram), positive and proud tone when mentioning brand, establishing company credibility, enthusiastic delivery. Score 'no' if brand name is not mentioned, mentioned casually without pride, or if agent seems disinterested when introducing the brand."
+    max_points: 3
+    levels:
+      - { label: "Yes", points: 3, descriptors: ["Brand name clearly mentioned", "Positive and proud tone", "Established credibility", "Enthusiastic delivery"] }
+      - { label: "No",  points: 0, descriptors: ["Brand name not mentioned", "Casual or disinterested tone", "No credibility establishment", "Lack of enthusiasm"] }
+      - { label: "NA",  points: 3, descriptors: ["Not applicable to this call context"] }
+
+  - id: purpose_of_call
+    name: "Purpose of Call"
+    description: "Agent must clearly inform the customer about the purpose of the call - why they are calling. Must explain the connection to customer's enquiry or interest. Look for: explicit or clear statement of call purpose (e.g., 'received your enquiry', 'calling about your interest', 'following up on your enquiry'), explanation of call objective, connection to customer's initial interest or enquiry. Score 'no' if purpose is unclear, not mentioned, or if agent assumes customer knows why they're calling without explanation."
+    max_points: 2
+    levels:
+      - { label: "Yes", points: 2, descriptors: ["Clear statement of call purpose", "Explained call objective", "Connected to customer enquiry or interest", "Customer understands why agent called"] }
+      - { label: "No",  points: 0, descriptors: ["Purpose unclear or missing", "No explanation of objective", "Assumed customer knows purpose", "Confusing or vague"] }
+      - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
+
+  - id: reaching_decision_maker
+    name: "Reaching Decision Maker/RPC"
+    description: "Agent must confirm they are speaking with the right person (decision maker) or right person to contact (RPC) for a better conversation. Must verify they have the correct contact. Look for: verification of decision-making authority or confirmation of correct contact person, asking if they can make decisions, checking if customer is the right person to speak with, confirming customer name or contact details. Score 'no' if agent doesn't verify decision maker status, doesn't confirm customer identity, speaks to wrong person, or doesn't confirm contact details."
+    max_points: 2
+    levels:
+      - { label: "Yes", points: 2, descriptors: ["Verified decision maker status or correct contact", "Confirmed customer identity", "Checked if right person to speak with", "Verified contact information"] }
+      - { label: "No",  points: 0, descriptors: ["No verification of decision maker", "Didn't confirm customer identity", "Speaking to wrong person", "Assumed without checking"] }
+      - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
+
+  - id: effective_probing
+    name: "Effective Probing"
+    description: "Agent must effectively probe customer needs and wants using OPEN-ENDED questions. Must ask about key requirements: budget, size preference, purpose (own/investment), timeline, decision-making process, location preference. Should use questions starting with 'what', 'how', 'why', 'tell me about', 'can you describe', or similar open-ended formats. Must ask multiple probing questions throughout the call to understand customer needs deeply. Score 'no' if only closed-ended questions used, insufficient probing, missing key areas (budget, timeline, purpose), or if agent doesn't dig deeper into customer needs."
+    max_points: 12
+    levels:
+      - { label: "Yes", points: 12, descriptors: ["Asked about budget and size", "Multiple open-ended questions", "Probed budget, size, purpose, timeline", "Asked about decision-making process", "Dug deeper into customer needs", "Used open-ended question formats"] }
+      - { label: "No",  points: 0, descriptors: ["Only closed-ended questions", "Insufficient probing", "Missing key areas (budget/timeline/purpose)", "Didn't dig deeper", "Rushed through without understanding needs"] }
+      - { label: "NA",  points: 12, descriptors: ["Not applicable to this call context"] }
+
+  - id: project_knowledge
+    name: "Project Knowledge"
+    description: "Agent must demonstrate comprehensive knowledge of Adityaram Empire project. Must provide accurate information about: location (Kelambakkam, OMR, Pudupakkam area), project details (Empire Phase 2, land extent, amenities, number of plots), plot sizes available, pricing information, location directions or landmarks, key features (lake view, water availability, amenities), approval status. Look for: accurate location details, correct project information, accurate plot sizes and pricing, location directions or landmarks mentioned, features and amenities discussed, approval status mentioned. Score 'no' if agent provides incorrect information, seems uncertain about project details, cannot discuss project comprehensively, or gives vague or incorrect details."
+    max_points: 12
+    levels:
+      - { label: "Yes", points: 12, descriptors: ["Accurate location details", "Correct project details", "Accurate plot sizes and pricing", "Location directions or landmarks mentioned", "Features and amenities discussed", "Approval status mentioned or implied"] }
+      - { label: "No",  points: 0, descriptors: ["Incorrect information", "Uncertain about details", "Vague or incomplete project details", "Cannot discuss project comprehensively", "Lacks comprehensive knowledge"] }
+      - { label: "NA",  points: 12, descriptors: ["Not applicable to this call context"] }
+
+  - id: objection_handling
+    name: "Objection Handling"
+    description: "Agent must handle customer objections confidently and effectively. Must acknowledge objections (budget, location, timing, price, etc.), provide confident responses with relevant facts, address concerns directly, check if objections are resolved, not be defensive, maintain positive attitude. Look for: acknowledgment of objections confidently, provided relevant facts or information, addressed concerns directly, checked if resolved, maintained positive attitude, not defensive. Score 'no' if agent avoids objections, becomes defensive, doesn't address concerns, lacks confidence in responses, or gives up when objections arise."
+    max_points: 12
+    levels:
+      - { label: "Yes", points: 12, descriptors: ["Acknowledged objections confidently", "Provided relevant facts", "Addressed concerns directly", "Checked if resolved", "Maintained positive attitude", "Not defensive"] }
+      - { label: "No",  points: 0, descriptors: ["Avoided objections", "Became defensive", "Didn't address concerns", "Lacked confidence", "Gave up easily", "No resolution attempt"] }
+      - { label: "NA",  points: 12, descriptors: ["No objections raised during call"] }
+
+  - id: follow_up
+    name: "Follow Up"
+    description: "Agent must follow up with interested/opportunity customers effectively. Must ask for site visit or next steps. Should get alternative contact details (phone number, location). Should ask about visit timing or schedule appointment. Should mention booking advance or payment method if applicable. Should confirm WhatsApp or communication method for sharing project details. Must track customer interest level and commit to follow up. Look for: asked for site visit or next steps, got alternative contacts, asked about visit timing or scheduled appointment, mentioned booking advance if applicable, confirmed communication method for sharing details, tracked customer interest, committed to follow up. Score 'no' if no follow-up plan, doesn't ask for site visit, doesn't track interest, no next steps defined, or doesn't commit to follow up with interested customers."
+    max_points: 12
+    levels:
+      - { label: "Yes", points: 12, descriptors: ["Asked for site visit or next steps", "Got alternative contacts", "Asked about visit timing or scheduled appointment", "Mentioned booking advance if applicable", "Confirmed communication method for sharing details", "Tracked customer interest", "Committed to follow up"] }
+      - { label: "No",  points: 0, descriptors: ["No follow-up plan", "Didn't ask for site visit", "Didn't track interest", "No next steps", "No commitment", "Lost opportunity", "No scheduling", "Didn't get alternative contacts"] }
+      - { label: "NA",  points: 12, descriptors: ["Customer not interested, no opportunity"] }
+
+  - id: call_control
+    name: "Call Control"
+    description: "Agent must take ownership of the call and maintain a two-way conversation with the customer. Must guide conversation flow appropriately, ask questions and listen to responses, maintain balanced dialogue (not monologue), make appropriate transitions between topics, keep call focused on objectives, engage customer throughout. Look for: agent guiding conversation flow, asking questions and listening to responses, balanced dialogue (not monologue), appropriate transitions between topics, keeping call focused on objectives, engaging customer throughout. Score 'no' if agent talks too much without listening, loses control of conversation, doesn't engage customer, or conversation becomes one-sided."
+    max_points: 5
+    levels:
+      - { label: "Yes", points: 5, descriptors: ["Agent took ownership", "Two-way conversation", "Balanced dialogue", "Guided flow appropriately", "Engaged customer", "Focused on objectives"] }
+      - { label: "No",  points: 0, descriptors: ["One-sided conversation", "Lost control", "Didn't engage customer", "Too much talking", "No listening", "Unfocused"] }
+      - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
+
+  - id: disposition
+    name: "Disposition"
+    description: "Agent must correctly categorize call outcome and ensure proper stage movement of leads in CRM system. Must use correct disposition categories (Qualified/Opportunity/RNR/Not Interested). Must capture appropriate next steps aligned with call outcome. Must ensure stage movement is aligned with call outcome. Must take responsibility for proper disposition. Look for: correct categorization, proper stage movement, appropriate next steps captured, stage movement aligned with call outcome, responsible handling of lead status. Score 'no' if wrong categorization, no stage movement, incorrect next steps, or agent doesn't take responsibility for proper disposition."
+    max_points: 5
+    levels:
+      - { label: "Yes", points: 5, descriptors: ["Correct categorization", "Proper stage movement", "Appropriate next steps", "Responsible handling", "Accurate lead status"] }
+      - { label: "No",  points: 0, descriptors: ["Wrong categorization", "No stage movement", "Incorrect next steps", "Irresponsible handling", "Inaccurate status"] }
+      - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
+
+  - id: enthusiasm
+    name: "Enthusiasm"
+    description: "Call must be energetic enough to convince the customer and make the conversation interesting. Agent must show high energy level throughout, excitement about product/project, engaging and interesting delivery, ability to generate customer interest, positive and upbeat tone, passion in voice. Look for: high energy level throughout, excitement about product/project, engaging and interesting delivery, ability to generate customer interest, positive and upbeat tone, passion in voice. Score 'no' if agent sounds bored, monotone, disinterested, low energy, or fails to make conversation engaging."
+    max_points: 3
+    levels:
+      - { label: "Yes", points: 3, descriptors: ["High energy throughout", "Excited about product", "Engaging delivery", "Generated interest", "Upbeat tone", "Passionate"] }
+      - { label: "No",  points: 0, descriptors: ["Low energy", "Bored or monotone", "Disinterested", "Failed to engage", "Dull delivery", "No passion"] }
+      - { label: "NA",  points: 3, descriptors: ["Not applicable to this call context"] }
+
+  - id: active_listening
+    name: "Active Listening"
+    description: "Agent must listen to customer without interruption and not make customer repeat what they said. If agent didn't hear something, they must apologize before asking to repeat. Must acknowledge customer responses, ask relevant follow-up questions based on what customer said, not request unnecessary repetition, reference what customer said earlier. Look for: no interruptions while customer speaks, acknowledgment of customer responses, relevant follow-up questions based on what customer said, no requests for repetition (unless with apology), agent references what customer said earlier. Score 'no' if agent interrupts frequently, makes customer repeat without apology, doesn't acknowledge responses, asks questions that ignore what customer said, or shows they weren't listening."
+    max_points: 3
+    levels:
+      - { label: "Yes", points: 3, descriptors: ["No interruptions", "Acknowledged responses", "Relevant follow-ups", "No unnecessary repetition", "Referenced earlier statements", "Apologized if needed"] }
+      - { label: "No",  points: 0, descriptors: ["Frequent interruptions", "Made customer repeat", "No acknowledgment", "Irrelevant questions", "Didn't listen", "No apology when needed"] }
+      - { label: "NA",  points: 3, descriptors: ["Not applicable to this call context"] }
+
+  - id: confidence
+    name: "Confidence"
+    description: "Throughout the call, agent must reflect confidence without bumbling, hesitation, or uncertainty. Must have confident tone throughout, no hesitation in responses, clear and decisive answers, no stuttering or fumbling, certainty in knowledge, professional assertiveness. Look for: confident tone throughout, no hesitation in responses, clear and decisive answers, no stuttering or fumbling, certainty in knowledge, professional assertiveness. Score 'no' if agent hesitates frequently, stutters or fumbles, sounds uncertain, lacks confidence in answers, or appears nervous throughout the call."
+    max_points: 5
+    levels:
+      - { label: "Yes", points: 5, descriptors: ["Confident tone throughout", "No hesitation", "Clear and decisive", "No stuttering", "Certain in knowledge", "Professional assertiveness"] }
+      - { label: "No",  points: 0, descriptors: ["Frequent hesitation", "Stuttering or fumbling", "Uncertain tone", "Lacks confidence", "Nervous", "Indecisive"] }
+      - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
+
+  - id: professional
+    name: "Professional"
+    description: "Agent must be professional throughout the call. Must avoid unprofessional filler words like 'mm', 'han', 'ah', 'uh', 'hmm'. Must avoid coughing, snoring, background noise. If needed, agent should place call on hold or mute appropriately. Must use professional language. Look for: no filler words, clean audio (no background noise), professional language, appropriate use of hold/mute when needed, no unprofessional sounds. Score 'no' if excessive filler words, background noise, coughing/snoring heard, unprofessional language, or inappropriate handling of interruptions."
+    max_points: 5
+    levels:
+      - { label: "Yes", points: 5, descriptors: ["No filler words (mm/han/ah)", "Clean audio", "Professional language", "Appropriate hold/mute use", "No background noise", "No unprofessional sounds"] }
+      - { label: "No",  points: 0, descriptors: ["Excessive fillers", "Background noise", "Coughing/snoring", "Unprofessional language", "Poor audio handling", "Distracting sounds"] }
+      - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
+
+  - id: language_grammar
+    name: "Language and Grammar"
+    description: "Words and sentences selected by agent must be appropriate and reflect professionalism. Must use proper grammar usage, appropriate vocabulary, professional word choice, clear sentence structure, no slang or casual language inappropriately used, respectful language. Look for: proper grammar usage, appropriate vocabulary, professional word choice, clear sentence structure, no slang or casual language inappropriately used, respectful language. Score 'no' if poor grammar, inappropriate word choice, unprofessional vocabulary, unclear sentences, or use of inappropriate slang."
+    max_points: 5
+    levels:
+      - { label: "Yes", points: 5, descriptors: ["Proper grammar", "Appropriate vocabulary", "Professional word choice", "Clear sentences", "Respectful language", "No inappropriate slang"] }
+      - { label: "No",  points: 0, descriptors: ["Poor grammar", "Inappropriate words", "Unprofessional vocabulary", "Unclear sentences", "Inappropriate slang", "Disrespectful language"] }
+      - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
+
+  - id: clarity_speech
+    name: "Clarity of Speech"
+    description: "There must always be clarity in speech. Agent must avoid rushing on call. Rate of speech must be balanced - not too fast, not too slow. Must have clear enunciation, balanced pace, easy to understand, appropriate speed, no rushing, no mumbling. Look for: clear enunciation, balanced pace, easy to understand, appropriate speed, no rushing, no mumbling. Score 'no' if speech is unclear, too fast (rushing), too slow, mumbling, or difficult to understand."
+    max_points: 4
+    levels:
+      - { label: "Yes", points: 4, descriptors: ["Clear enunciation", "Balanced pace", "Easy to understand", "Appropriate speed", "No rushing", "No mumbling"] }
+      - { label: "No",  points: 0, descriptors: ["Unclear speech", "Too fast/rushing", "Too slow", "Mumbling", "Difficult to understand", "Poor articulation"] }
+      - { label: "NA",  points: 4, descriptors: ["Not applicable to this call context"] }
+
+  - id: tone_voice
+    name: "Tone and Voice Modulation"
+    description: "Tone and voice modulation must be controlled by agent throughout the call. Must have appropriate tone (friendly yet professional), effective voice modulation to emphasize key points, engaging vocal delivery, variation in pitch and pace for emphasis, professional yet warm tone. Look for: appropriate tone (friendly yet professional), effective voice modulation to emphasize key points, engaging vocal delivery, variation in pitch and pace for emphasis, professional yet warm tone. Score 'no' if monotone, inappropriate tone, no voice modulation, flat delivery, or tone doesn't match context."
+    max_points: 4
+    levels:
+      - { label: "Yes", points: 4, descriptors: ["Appropriate tone", "Effective modulation", "Engaging delivery", "Variation in pitch/pace", "Professional yet warm", "Emphasized key points"] }
+      - { label: "No",  points: 0, descriptors: ["Monotone", "Inappropriate tone", "No modulation", "Flat delivery", "Tone mismatch", "No emphasis"] }
+      - { label: "NA",  points: 4, descriptors: ["Not applicable to this call context"] }
+
+  - id: thanking_customer
+    name: "Thanking Customer"
+    description: "Agent must thank the customer for spending their time, if applicable. Must express genuine appreciation, thank for time, thank for enquiry/interest, appropriate timing of thanks. Look for: genuine appreciation expressed, thanking for time, thanking for enquiry/interest, appropriate timing of thanks. Score 'no' if no thanks given, insincere thanks, or inappropriate timing. Use 'NA' if call ended abruptly or customer was rude."
+    max_points: 2
+    levels:
+      - { label: "Yes", points: 2, descriptors: ["Genuine appreciation", "Thanked for time", "Thanked for enquiry", "Appropriate timing"] }
+      - { label: "No",  points: 0, descriptors: ["No thanks given", "Insincere", "Inappropriate timing", "Rushed ending"] }
+      - { label: "NA",  points: 2, descriptors: ["Call ended abruptly", "Customer was rude", "Not applicable"] }
+
+  - id: closing_script
+    name: "Closing Script"
+    description: "Agent must follow proper closing with brand name. Opening AND closing of the call should include brand name (Adityaram Property). Closing should include: confirmation of communication method for sharing information (WhatsApp, email, etc.), mention booking advance or next steps if applicable, positive closing statement. Look for: brand name mentioned in opening or closing, proper closing script followed, confirmed communication method for sharing information, mentioned booking advance if applicable, positive closing statement. Score 'no' if brand name missing in both opening and closing, improper closing, missing key closing elements, or incomplete closing."
+    max_points: 2
+    levels:
+      - { label: "Yes", points: 2, descriptors: ["Brand name in opening or closing", "Proper closing script", "Confirmed communication method for sharing", "Positive closing", "All key elements present"] }
+      - { label: "No",  points: 0, descriptors: ["Brand name missing in both opening and closing", "Improper closing", "Missing key elements", "No closing script", "Incomplete closing"] }
+      - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }

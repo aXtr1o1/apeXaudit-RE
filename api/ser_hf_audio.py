@@ -1,10 +1,12 @@
 from __future__ import annotations
-import json, mimetypes, os
+import json, mimetypes, os, io
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import boto3
+import librosa
+import soundfile as sf
 from dotenv import load_dotenv
 load_dotenv(override=True)
 
@@ -49,13 +51,31 @@ def _invoke_bytes(endpoint_name: str, payload: bytes) -> Any:
         except Exception:
             return {"raw": body}
 
+def _to_wav_pcm16_mono_16k_bytes(audio_path: Path) -> bytes:
+    """Load arbitrary audio and return 16 kHz mono PCM16 WAV bytes.
+
+    This normalizes container/codec differences (e.g., m4a/mp3) to a format
+    consistently accepted by HF audio models behind SageMaker endpoints.
+    """
+    # Load with resampling and mono mixdown
+    y, sr = librosa.load(str(audio_path), sr=16000, mono=True)
+    # Write to in-memory WAV (PCM16)
+    buf = io.BytesIO()
+    sf.write(file=buf, data=y, samplerate=16000, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
 def predict_emotion_distribution(audio_path: Path, endpoint_env="SAGEMAKER_SER_ENDPOINT_NAME") -> List[Dict[str, Any]]:
     endpoint_name = os.getenv(endpoint_env, "whisper-ser-endpoint")
     if not endpoint_name:
         raise RuntimeError("Set SAGEMAKER_SER_ENDPOINT_NAME in env")
 
-    with audio_path.open("rb") as f:
-        payload = f.read()
+    # Normalize to WAV PCM16 mono @16k to avoid "Malformed soundfile" at endpoint
+    try:
+        payload = _to_wav_pcm16_mono_16k_bytes(audio_path)
+    except Exception:
+        # Fallback to raw bytes if conversion somehow fails
+        with audio_path.open("rb") as f:
+            payload = f.read()
 
     try:
         result = _invoke_bytes(endpoint_name, payload)

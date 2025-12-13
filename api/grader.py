@@ -26,7 +26,7 @@ class TranscriptGrader:
 		region: str | None = None,
 		model_id: str = "gpt-4o-mini",
 		temperature: float = 0.0,
-		max_tokens: int = 2000,
+		max_tokens: int = 4000,
 		debug: bool = False,
 		max_retries: int = 3,
 		consensus_attempts: int = 1,
@@ -120,33 +120,28 @@ class TranscriptGrader:
 					)
 				)
 			else:
-				# Validate and normalize points (categorize into bad/neutral/good)
-				raw_points = match.get("points_awarded", 0)
-				neutral_points = math.ceil(rc.max_points / 2) if rc.max_points else 0
-				points = None
+				# Validate and normalize points (binary scoring: yes/no/na only)
+				# Yes = full points (parameter cleared), No = 0 points, NA = full points (not applicable)
+				raw_points = match.get("points_awarded", "no")
+				points = 0
+				
+				# Only accept yes/no/na as string values
 				if isinstance(raw_points, str):
 					rating = raw_points.strip().lower()
-					if rating == "bad":
-						points = 0
-					elif rating == "neutral":
-						points = neutral_points
-					elif rating == "good":
-						points = rc.max_points
-				if points is None:
-					try:
-						value = float(str(raw_points).strip())
-					except (ValueError, TypeError):
-						value = None
-					if value is None or rc.max_points <= 0:
-						points = 0
-					elif value <= 0:
-						points = 0
-					elif value >= rc.max_points:
-						points = rc.max_points
+					if rating == "yes":
+						points = rc.max_points  # Full points for Yes (parameter cleared)
+					elif rating == "no":
+						points = 0  # Zero points for No (parameter not cleared)
+					elif rating == "na":
+						points = rc.max_points  # Full points for NA (not applicable = full credit)
 					else:
-						points = neutral_points
+						# Invalid string value, default to 0 (No)
+						points = 0
+				else:
+					# Non-string values are not allowed, default to 0 (No)
+					points = 0
 
-				# Clamp to valid range and round
+				# Ensure points are within valid range
 				points = int(round(max(0, min(rc.max_points, points))))
 
 				criteria_scores.append(
@@ -171,6 +166,7 @@ class TranscriptGrader:
 				prompt = build_user_prompt(transcript, rubric)
 				raw = self.client.generate(system=SYSTEM_PROMPT, user=prompt)
 				parsed = try_load_json(raw)
+				logger.info(f"Parsed: {parsed}")
 				scores = self._validate_and_normalize_scores(parsed, rubric)
 				all_attempts.append(scores)
 				

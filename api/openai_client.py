@@ -5,7 +5,7 @@ from typing import Optional
 from openai import OpenAI
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +20,14 @@ class OpenAIClient:
 		*,
 		model: str = "gpt-4o-mini",
 		api_key: Optional[str] = None,
-		max_tokens: int = 2000,
+		max_tokens: int = 4000,
 		temperature: float = 0.0,
 	) -> None:
 		self.model = model
 		self.max_tokens = max_tokens
 		self.temperature = temperature
 		logger.info(f"Initializing OpenAI client with model: {model}")
-		self.client = OpenAI(api_key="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")
+		self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 		if self.client.api_key is None:
 			error_msg = "OPENAI_API_KEY not set"
 			logger.error(error_msg)

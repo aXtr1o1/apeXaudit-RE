@@ -9,9 +9,9 @@ class AppConfig:
 	model_id: str = "gpt-4o-mini"
 	region: str | None = None  # required for bedrock
 	temperature: float = 0.0
-	max_tokens: int = 2000
+	max_tokens: int = 4000
 	consensus_attempts: int = 1
-	rubric_path: Path = Path("api/gsquare_pointing.yaml")
+	rubric_path: Path = Path("api/empire_rubric.yaml")
 	transcripts_dir: Path = Path("fuel-docs")
 	output_dir: Path = Path("grading-output")
 	ser_model_path: Path | None = Path("api/ser_model.h5")
