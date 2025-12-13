@@ -96,16 +96,17 @@ function App() {
   // Fetch Executive Board data
   const fetchExecutiveBoardData = React.useCallback(async () => {
     try {
-      // Build agent filter for API calls
+      // Build agent filter for API calls - pass empty string or 'All' when "All" is selected
       const agentParam = selectedAgent && selectedAgent !== 'All' ? selectedAgent : ''
       const agentQuery = agentParam ? `?agent=${encodeURIComponent(agentParam)}` : ''
+      const chartAgentParam = selectedAgent === 'All' ? '' : (agentParam || '')
       
       const [allCallsRes, agentsRes, teamsRes, pieRes, barRes] = await Promise.all([
         fetch(`${API_BASE}/dashboard/call-recordings/all${agentQuery}`),
         fetch(`${API_BASE}/dashboard/filters/agents`),
         fetch(`${API_BASE}/dashboard/filters/teams`),
-        fetch(`${API_BASE}/dashboard/charts/pie/filtered?agent=${encodeURIComponent(agentParam || 'Lakshmi')}${selectedTeam ? `&team=${encodeURIComponent(selectedTeam)}` : ''}`),
-        fetch(`${API_BASE}/dashboard/charts/bar/filtered?agent=${encodeURIComponent(agentParam || 'Lakshmi')}${selectedTeam ? `&team=${encodeURIComponent(selectedTeam)}` : ''}`)
+        fetch(`${API_BASE}/dashboard/charts/pie/filtered${chartAgentParam ? `?agent=${encodeURIComponent(chartAgentParam)}` : ''}${selectedTeam ? `${chartAgentParam ? '&' : '?'}team=${encodeURIComponent(selectedTeam)}` : ''}`),
+        fetch(`${API_BASE}/dashboard/charts/bar/filtered${chartAgentParam ? `?agent=${encodeURIComponent(chartAgentParam)}` : ''}${selectedTeam ? `${chartAgentParam ? '&' : '?'}team=${encodeURIComponent(selectedTeam)}` : ''}`)
       ])
 
       if (allCallsRes.ok) {
@@ -372,6 +373,18 @@ function App() {
         setError('Transcript is empty. Transcribe or upload text first.')
         return
       }
+      if (!dealId || !dealId.trim()) {
+        setError('Deal ID is required. Please fill in the Deal Information section above.')
+        return
+      }
+      if (!clientName || !clientName.trim()) {
+        setError('Client name is required. Please fill in the Deal Information section above.')
+        return
+      }
+      if (!salesRep || !salesRep.trim()) {
+        setError('Sales Rep is required. Please fill in the Deal Information section above.')
+        return
+      }
       if (dealId && clientName && salesRep) {
         const payload = {
           text: transcript,
@@ -531,8 +544,8 @@ function App() {
 
   const criteria = result?.criteria || []
   const canTranscribe = !!audioFile && !isTranscribing
-  const canScore = (!!transcript && !isReviewing) || (!!textFile && !isReviewing)
-  const canFinalize = !!transcript && !isFinalizing
+  const canScore = ((!!transcript && !isReviewing) || (!!textFile && !isReviewing)) && !!dealId && !!clientName && !!salesRep
+  const canFinalize = !!transcript && !isFinalizing && !!dealId && !!clientName && !!salesRep
   const isBusy = isTranscribing || isReviewing || isFinalizing
 
   return (
@@ -837,7 +850,10 @@ function App() {
                       <div className="total-score-label">TOTAL SCORE</div>
                       <div 
                         className="total-score-value" 
-                        style={{ color: getScoreColor(Math.round((result.total_score / result.total_points) * 100)) }}
+                        style={{ 
+                          color: result.total_score >= (result.total_points * 0.6) ? '#22c55e' : 
+                                 result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
+                        }}
                       >
                         {result.total_score}
                       </div>
@@ -907,14 +923,21 @@ function App() {
                 className="filter-select"
                 value={selectedAgent}
                 onChange={(e) => setSelectedAgent(e.target.value)}
-                style={{ opacity: 0.7 }}
               >
-                <option value="All">All</option>
-                <option value="Lakshmi">Lakshmi</option>
-                <option value="John">John</option>
-                <option value="Jane">Priya</option>
-                <option value="Jane">Arun</option>
-                <option value="Jane">Sundar</option>
+                <option value="All">All Agents</option>
+                {agentsList.length > 0 ? (
+                  agentsList.map((agent, idx) => (
+                    <option key={idx} value={agent}>{agent}</option>
+                  ))
+                ) : (
+                  <>
+                    <option value="Lakshmi">Lakshmi</option>
+                    <option value="John">John</option>
+                    <option value="Priya">Priya</option>
+                    <option value="Arun">Arun</option>
+                    <option value="Sundar">Sundar</option>
+                  </>
+                )}
               </select>
               {teamsList.length > 0 && (
                 <select
@@ -941,11 +964,19 @@ function App() {
                 </div>
                 {allCallRecordings
                   .filter(r => {
+                    // Apply agent filter
+                    const matchesAgent = !selectedAgent || selectedAgent === 'All' || 
+                      (r.executive_name && r.executive_name.toLowerCase().includes(selectedAgent.toLowerCase())) ||
+                      (r.sales_rep && r.sales_rep.toLowerCase().includes(selectedAgent.toLowerCase()))
+                    // Apply team filter
+                    const matchesTeam = !selectedTeam || 
+                      (r.team && r.team.toLowerCase().includes(selectedTeam.toLowerCase()))
                     // Apply search filter if provided
                     const matchesSearch = !searchQuery || 
-                      r.executive_name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                      r.call_record.toLowerCase().includes(searchQuery.toLowerCase())
-                    return matchesSearch
+                      (r.executive_name && r.executive_name.toLowerCase().includes(searchQuery.toLowerCase())) || 
+                      (r.sales_rep && r.sales_rep.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                      (r.call_record && r.call_record.toLowerCase().includes(searchQuery.toLowerCase()))
+                    return matchesAgent && matchesTeam && matchesSearch
                   })
                   .map((recording, idx) => (
                     <div 
@@ -971,18 +1002,20 @@ function App() {
 
             <div className="charts-section">
               <div className="chart-card scrollable-section">
-                <div className="chart-title">Main Categories Average</div>
+                <div className="chart-title">Main Categories Average (Points)</div>
                 <div className="chart-container">
-                  {pieChartData.length > 0 ? (
+                  {pieChartData && pieChartData.length > 0 ? (
                     <div style={{ display: 'flex', gap: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
                       <svg className="pie-chart-svg" viewBox="0 0 200 200" style={{ width: '250px', height: '250px' }}>
                         {(() => {
+                          // Calculate total for proportion (pie chart shows proportion)
                           const total = pieChartData.reduce((sum, d) => sum + d.value, 0)
                           // Consistent color palette for charts
                           const chartColors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da', '#c7ceea', '#ffd3a5', '#fd9853', '#22c55e', '#f59e0b']
                           let currentAngle = -90
                           return pieChartData.map((segment, idx) => {
                             const segmentColor = segment.color || chartColors[idx % chartColors.length]
+                            // Use value for proportion calculation (pie shows proportion of total points)
                             const angle = total > 0 ? (segment.value / total) * 360 : 0
                             const startAngle = currentAngle
                             const endAngle = currentAngle + angle
@@ -1006,7 +1039,7 @@ function App() {
                                   strokeWidth="2"
                                 />
                                 <text x={labelX} y={labelY} textAnchor="middle" fontSize="12" fill="#000" fontWeight="600">
-                                  {Math.round(segment.value)}%
+                                  {Math.round(segment.value)}
                                 </text>
                               </g>
                             )
@@ -1021,7 +1054,7 @@ function App() {
                             <div key={`legend-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <div style={{ width: '16px', height: '16px', backgroundColor: segmentColor, borderRadius: '2px', border: '1px solid rgba(0,0,0,0.1)' }}></div>
                               <span style={{ fontSize: '12px', color: '#000', fontWeight: 500 }}>
-                                {segment.label}: {Math.round(segment.value)}%
+                                {segment.label}: {Math.round(segment.value)} pts
                               </span>
                             </div>
                           )
@@ -1035,45 +1068,58 @@ function App() {
               </div>
 
               <div className="chart-card scrollable-section">
-                <div className="chart-title">Subcategories Average</div>
+                <div className="chart-title">Subcategories Average (Points)</div>
                 <div className="chart-container">
-                  {barChartData.length > 0 ? (
+                  {barChartData && barChartData.length > 0 ? (
                     <>
                     <div className="bar-chart-wrapper">
                       <svg className="bar-chart-svg" viewBox="0 0 500 350">
-                        {[0, 25, 50, 75, 100].map((val) => {
-                          const y = 280 - (val / 100) * 220
-                          return (
-                            <g key={val}>
-                              <line x1="80" y1={y} x2="450" y2={y} stroke="#CCCCCC" strokeWidth="1" />
-                              <text x="75" y={y + 4} textAnchor="end" fontSize="10" fill="#666">{val}</text>
-                            </g>
-                          )
-                        })}
-                        {barChartData.slice(0, 15).map((item, idx) => {
-                          const barCount = Math.min(barChartData.length, 15)
-                          const barWidth = 350 / barCount
-                          const x = 80 + idx * barWidth + barWidth * 0.1
-                          const width = barWidth * 0.8
-                          const height = (item.score / 100) * 220
-                          const y = 280 - height
-                          const labelY = y - 5
+                        {(() => {
+                          // Calculate max score for scaling
+                          const maxScore = Math.max(...barChartData.map(item => item.score || 0), 12)
+                          const scaleMax = Math.ceil(maxScore / 2) * 2 // Round up to nearest even number
+                          const tickValues = []
+                          for (let i = 0; i <= scaleMax; i += Math.max(1, Math.floor(scaleMax / 4))) {
+                            tickValues.push(i)
+                          }
+                          return tickValues.map((val) => {
+                            const y = 280 - (val / scaleMax) * 220
+                            return (
+                              <g key={val}>
+                                <line x1="80" y1={y} x2="450" y2={y} stroke="#CCCCCC" strokeWidth="1" />
+                                <text x="75" y={y + 4} textAnchor="end" fontSize="10" fill="#666">{val}</text>
+                              </g>
+                            )
+                          })
+                        })()}
+                        {(() => {
+                          const maxScore = Math.max(...barChartData.map(item => item.score || 0), 12)
+                          const scaleMax = Math.ceil(maxScore / 2) * 2
+                          return barChartData.slice(0, 15).map((item, idx) => {
+                            const barCount = Math.min(barChartData.length, 15)
+                            const barWidth = 350 / barCount
+                            const x = 80 + idx * barWidth + barWidth * 0.1
+                            const width = barWidth * 0.8
+                            const height = (item.score / scaleMax) * 220
+                            const y = 280 - height
+                            const labelY = y - 5
                             // Consistent color palette for parameters - must match legend
                             const chartColors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da', '#c7ceea', '#ffd3a5', '#fd9853', '#22c55e', '#f59e0b', '#a78bfa', '#fb7185', '#34d399', '#fbbf24', '#60a5fa']
                             // Use parameter color from legend (item.color or fallback to chartColors)
                             const paramColor = item.color || chartColors[idx % chartColors.length]
-                          return (
-                            <g key={idx}>
-                                <rect x={x} y={y} width={width} height={height} fill={paramColor} rx="2" stroke="#fff" strokeWidth="1" />
-                              <text x={x + width / 2} y={labelY < 10 ? y + 15 : labelY} textAnchor="middle" fontSize="9" fill="#000" fontWeight="600">
-                                {Math.round(item.score)}%
-                              </text>
+                            return (
+                              <g key={idx}>
+                                  <rect x={x} y={y} width={width} height={height} fill={paramColor} rx="2" stroke="#fff" strokeWidth="1" />
+                                <text x={x + width / 2} y={labelY < 10 ? y + 15 : labelY} textAnchor="middle" fontSize="9" fill="#000" fontWeight="600">
+                                  {Math.round(item.score)}
+                                </text>
                               <text x={x + width / 2} y="300" textAnchor="middle" fontSize="7" fill="#666">
                                 {item.name.length > 15 ? item.name.substring(0, 12) + '...' : item.name}
                               </text>
                             </g>
-                          )
-                        })}
+                            )
+                          })
+                        })()}
                         <line x1="80" y1="280" x2="450" y2="280" stroke="#999" strokeWidth="2" />
                       </svg>
                     </div>
@@ -1152,6 +1198,52 @@ function App() {
               </div>
             )}
 
+            {/* Deal Info Section - Mandatory and Above Scoring */}
+            <section className="tile tile-meta-form" style={{ marginBottom: '20px', background: '#f8f9fa', border: '2px solid #e9ecef', borderRadius: '12px', padding: '20px' }}>
+              <div className="tile-label" style={{ marginBottom: '16px', fontSize: '18px', fontWeight: 'bold' }}>Deal Information <span style={{ color: '#ef4444' }}>*</span></div>
+              <div className="form-grid">
+                <label>
+                  <span>Deal ID <span style={{ color: '#ef4444' }}>*</span></span>
+                  <input 
+                    value={dealId} 
+                    onChange={(e) => setDealId(e.target.value)} 
+                    placeholder="e.g. DEAL-123" 
+                    required
+                    style={{ borderColor: !dealId ? '#ef4444' : '#d1d5db' }}
+                  />
+                </label>
+                <label>
+                  <span>Client <span style={{ color: '#ef4444' }}>*</span></span>
+                  <input 
+                    value={clientName} 
+                    onChange={(e) => setClientName(e.target.value)} 
+                    placeholder="Client name" 
+                    required
+                    style={{ borderColor: !clientName ? '#ef4444' : '#d1d5db' }}
+                  />
+                </label>
+                <label>
+                  <span>Sales Rep <span style={{ color: '#ef4444' }}>*</span></span>
+                  <input 
+                    value={salesRep} 
+                    onChange={(e) => setSalesRep(e.target.value)} 
+                    placeholder="Rep name" 
+                    required
+                    style={{ borderColor: !salesRep ? '#ef4444' : '#d1d5db' }}
+                  />
+                </label>
+                <label>
+                  <span>Call Date</span>
+                  <input type="date" value={callDate} onChange={(e) => setCallDate(e.target.value)} />
+                </label>
+              </div>
+              {(!dealId || !clientName || !salesRep) && (
+                <div style={{ marginTop: '12px', padding: '10px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', color: '#991b1b', fontSize: '14px' }}>
+                  ⚠️ Please fill in all required fields (marked with *) before scoring. This information is required for dashboard reporting.
+                </div>
+              )}
+            </section>
+
             <div className="audit-grid">
               <section className="tile tile-main">
                 <div className="tile-label">Overall Score</div>
@@ -1186,28 +1278,6 @@ function App() {
                   </div>
                 </div>
                 <div className={`transcript-box ${isBusy ? 'skeleton' : ''}`}>{transcript || '—'}</div>
-              </section>
-
-              <section className="tile tile-meta-form">
-                <div className="tile-label">Deal Info</div>
-                <div className="form-grid">
-                  <label>
-                    <span>Deal ID</span>
-                    <input value={dealId} onChange={(e) => setDealId(e.target.value)} placeholder="e.g. DEAL-123" />
-                  </label>
-                  <label>
-                    <span>Client</span>
-                    <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Client name" />
-                  </label>
-                  <label>
-                    <span>Sales Rep</span>
-                    <input value={salesRep} onChange={(e) => setSalesRep(e.target.value)} placeholder="Rep name" />
-                  </label>
-                  <label>
-                    <span>Call Date</span>
-                    <input type="date" value={callDate} onChange={(e) => setCallDate(e.target.value)} />
-                  </label>
-                </div>
               </section>
 
               {finalReport && (
@@ -1338,7 +1408,10 @@ function App() {
                           <div className="total-score-label">TOTAL SCORE</div>
                           <div 
                             className="total-score-value" 
-                            style={{ color: getScoreColor(Math.round((result.total_score / result.total_points) * 100)) }}
+                            style={{ 
+                              color: result.total_score >= (result.total_points * 0.6) ? '#22c55e' : 
+                                     result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
+                            }}
                           >
                             {result.total_score}
                           </div>

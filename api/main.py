@@ -37,6 +37,15 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Empire Deal Review API")
 
 
+# Database path helper
+def get_db_path():
+    """Get the absolute path to the database file in project root"""
+    import os
+    # Get project root (parent of api directory)
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(project_root, 'deal_reviews.db')
+
+
 # Utilities
 def _to_json_safe(obj):
     """Recursively convert values to JSON-safe ones.
@@ -86,181 +95,131 @@ app.add_middleware(
 
 # Database initialization
 def init_db():
-    """Initialize SQLite database for deal reviews"""
-    conn = sqlite3.connect('deal_reviews.db')
-    cursor = conn.cursor()
-    
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS deal_reviews (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            deal_id TEXT UNIQUE,
-            client_name TEXT,
-            sales_rep TEXT,
-            call_date TIMESTAMP,
-            transcript TEXT,
-            deal_outcome TEXT CHECK(deal_outcome IN ('closed', 'not_closed', 'pending')),
-            overall_score REAL,
-            max_score REAL,
-            failure_reasons TEXT, -- JSON array
-            rep_mistakes TEXT,    -- JSON array
-            improvement_suggestions TEXT, -- JSON array
-            key_insights TEXT,
-            next_steps TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS deal_criteria_scores (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            deal_id TEXT,
-            criteria_name TEXT,
-            score REAL,
-            max_score REAL,
-            rationale TEXT,
-            FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
-        )
-    ''')
-    
-    # Cache tables for transcription and analysis
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS transcription_cache (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_hash TEXT UNIQUE,
-            filename TEXT,
-            transcript TEXT,
-            language_code TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS analysis_cache (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            content_hash TEXT UNIQUE,
-            deal_id TEXT,
-            analysis_type TEXT, -- 'deal_review' or 'final_report'
-            result_data TEXT, -- JSON data
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-
-    # Comments for deals
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS deal_comments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            deal_id TEXT,
-            comment TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
-        )
-    ''')
-    
-    # New comprehensive call records table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS call_records (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            deal_id TEXT UNIQUE,
-            client_name TEXT,
-            sales_rep TEXT,
-            call_date TIMESTAMP,
-            transcript TEXT,
-            audio_file_path TEXT,
-            -- Scoring data
-            rubric_score INTEGER,
-            rubric_max_score INTEGER,
-            rubric_percentage REAL,
-            overall_score INTEGER,
-            -- Report data (JSON)
-            report_data TEXT,
-            -- Criteria scores (JSON array)
-            criteria_scores TEXT,
-            -- Metadata
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    # Index for faster queries
-    cursor.execute('''
-        CREATE INDEX IF NOT EXISTS idx_call_records_sales_rep 
-        ON call_records(sales_rep)
-    ''')
-    
-    cursor.execute('''
-        CREATE INDEX IF NOT EXISTS idx_call_records_call_date 
-        ON call_records(call_date)
-    ''')
-    
-    conn.commit()
-    conn.close()
-
-# Initialize database on startup
-init_db()
-
-# Cleanup function to remove non-Lakshmi calls
-def cleanup_non_lakshmi_calls():
-    """Remove all deal reviews and related data except for Lakshmi"""
-    conn = sqlite3.connect('deal_reviews.db')
+    """Initialize SQLite database for deal reviews - creates empty database if not present"""
+    # If database exists, we'll use it; if not, sqlite3.connect will create an empty one
+    db_path = get_db_path()
+    conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
     
     try:
-        # Get all deal_ids that are NOT for Lakshmi
+        # Enable foreign keys
+        cursor.execute('PRAGMA foreign_keys = ON')
+        
+        # Create all tables - these will only be created if they don't exist
         cursor.execute('''
-            SELECT deal_id 
-            FROM deal_reviews 
-            WHERE sales_rep != 'Lakshmi' OR sales_rep IS NULL
+            CREATE TABLE IF NOT EXISTS deal_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT UNIQUE,
+                client_name TEXT,
+                sales_rep TEXT,
+                call_date TIMESTAMP,
+                transcript TEXT,
+                deal_outcome TEXT CHECK(deal_outcome IN ('closed', 'not_closed', 'pending')),
+                overall_score REAL,
+                max_score REAL,
+                failure_reasons TEXT, -- JSON array
+                rep_mistakes TEXT,    -- JSON array
+                improvement_suggestions TEXT, -- JSON array
+                key_insights TEXT,
+                next_steps TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
         ''')
         
-        deal_ids_to_delete = [row[0] for row in cursor.fetchall()]
-        
-        if not deal_ids_to_delete:
-            return  # Nothing to delete
-        
-        # Delete from child tables first
-        placeholders = ','.join(['?'] * len(deal_ids_to_delete))
-        
-        # Delete criteria scores
-        cursor.execute(f'''
-            DELETE FROM deal_criteria_scores 
-            WHERE deal_id IN ({placeholders})
-        ''', deal_ids_to_delete)
-        
-        # Delete comments
-        cursor.execute(f'''
-            DELETE FROM deal_comments 
-            WHERE deal_id IN ({placeholders})
-        ''', deal_ids_to_delete)
-        
-        # Delete from analysis_cache
-        cursor.execute(f'''
-            DELETE FROM analysis_cache 
-            WHERE deal_id IN ({placeholders})
-        ''', deal_ids_to_delete)
-        
-        # Finally, delete from deal_reviews
-        cursor.execute(f'''
-            DELETE FROM deal_reviews 
-            WHERE deal_id IN ({placeholders})
-        ''', deal_ids_to_delete)
-        
-        # Also delete any records where sales_rep is NULL or empty
         cursor.execute('''
-            DELETE FROM deal_reviews 
-            WHERE sales_rep IS NULL OR sales_rep = ''
+            CREATE TABLE IF NOT EXISTS deal_criteria_scores (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT,
+                criteria_name TEXT,
+                score REAL,
+                max_score REAL,
+                rationale TEXT,
+                FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
+            )
+        ''')
+        
+        # Cache tables for transcription and analysis
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS transcription_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_hash TEXT UNIQUE,
+                filename TEXT,
+                transcript TEXT,
+                language_code TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS analysis_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content_hash TEXT UNIQUE,
+                deal_id TEXT,
+                analysis_type TEXT, -- 'deal_review' or 'final_report'
+                result_data TEXT, -- JSON data
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        # Comments for deals
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS deal_comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT,
+                comment TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
+            )
+        ''')
+        
+        # New comprehensive call records table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS call_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT UNIQUE,
+                client_name TEXT,
+                sales_rep TEXT,
+                call_date TIMESTAMP,
+                transcript TEXT,
+                audio_file_path TEXT,
+                -- Scoring data
+                rubric_score INTEGER,
+                rubric_max_score INTEGER,
+                rubric_percentage REAL,
+                overall_score INTEGER,
+                -- Report data (JSON)
+                report_data TEXT,
+                -- Criteria scores (JSON array)
+                criteria_scores TEXT,
+                -- Metadata
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        # Index for faster queries
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_call_records_sales_rep 
+            ON call_records(sales_rep)
+        ''')
+        
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_call_records_call_date 
+            ON call_records(call_date)
         ''')
         
         conn.commit()
-        print(f"Database cleanup: Removed {len(deal_ids_to_delete)} non-Lakshmi deals")
+        logger.info(f"Database initialized at: {db_path}")
     except Exception as e:
         conn.rollback()
-        print(f"Error during database cleanup: {e}")
+        logger.error(f"Error initializing database: {e}")
+        raise
     finally:
         conn.close()
 
-# Run cleanup on startup to remove non-Lakshmi calls
-cleanup_non_lakshmi_calls()
+# Initialize database on startup - creates empty database if not present
+init_db()
 
 # Cache utility functions
 def _get_file_hash(file_content: bytes) -> str:
@@ -288,7 +247,7 @@ def _hash_for_analysis(text: str, rubric: Rubric | None, schema_version: str = "
 
 def _get_cached_transcription(file_hash: str) -> Optional[Dict]:
     """Get cached transcription result"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         cursor.execute('SELECT transcript, language_code FROM transcription_cache WHERE file_hash = ?', (file_hash,))
@@ -301,7 +260,7 @@ def _get_cached_transcription(file_hash: str) -> Optional[Dict]:
 
 def _cache_transcription(file_hash: str, filename: str, transcript: str, language_code: str):
     """Cache transcription result"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -314,7 +273,7 @@ def _cache_transcription(file_hash: str, filename: str, transcript: str, languag
 
 def _get_cached_analysis(content_hash: str, analysis_type: str, deal_id: str = None) -> Optional[Dict]:
     """Get cached analysis result"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         if deal_id:
@@ -332,7 +291,7 @@ def _get_cached_analysis(content_hash: str, analysis_type: str, deal_id: str = N
 
 def _cache_analysis(content_hash: str, deal_id: str, analysis_type: str, result_data: Dict):
     """Cache analysis result"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -1174,7 +1133,7 @@ def _generate_audio_only_report(segments: List["Segment"], deal_info: DealInfo) 
 
 def _save_call_record(deal_info: DealInfo, transcript: str, unified_result: Dict, audio_file_path: Optional[str] = None):
     """Save complete call record to database"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -1215,7 +1174,7 @@ def _save_call_record(deal_info: DealInfo, transcript: str, unified_result: Dict
 
 def _save_deal_review(review: DealReviewResult, deal_info: DealInfo):
     """Save deal review to database"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -1302,7 +1261,7 @@ async def generate_complete_report(req: DealReviewRequest):
     logger.info(f"Generating complete report for deal_id: {req.deal_info.deal_id}")
     try:
         # Check if record already exists
-        conn = sqlite3.connect('deal_reviews.db')
+        conn = sqlite3.connect(get_db_path())
         cursor = conn.cursor()
         cursor.execute('SELECT * FROM call_records WHERE deal_id = ?', (req.deal_info.deal_id,))
         existing = cursor.fetchone()
@@ -1360,7 +1319,7 @@ async def get_call_records(
 ):
     """Retrieve call records from database"""
     try:
-        conn = sqlite3.connect('deal_reviews.db')
+        conn = sqlite3.connect(get_db_path())
         cursor = conn.cursor()
         
         if sales_rep:
@@ -1426,7 +1385,7 @@ async def get_call_records(
 async def get_call_record(deal_id: str):
 	"""Get a specific call record by deal_id"""
 	try:
-		conn = sqlite3.connect('deal_reviews.db')
+		conn = sqlite3.connect(get_db_path())
 		cursor = conn.cursor()
 		cursor.execute('SELECT * FROM call_records WHERE deal_id = ?', (deal_id,))
 		record = cursor.fetchone()
@@ -1467,7 +1426,7 @@ async def get_call_record(deal_id: str):
 async def get_average_stats(sales_rep: Optional[str] = None):
     """Get average statistics for call records"""
     try:
-        conn = sqlite3.connect('deal_reviews.db')
+        conn = sqlite3.connect(get_db_path())
         cursor = conn.cursor()
         
         if sales_rep:
@@ -1822,7 +1781,7 @@ async def final_report_audio(
 @app.get("/deals")
 async def list_deals():
     """Get list of all deal reviews"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -1854,7 +1813,7 @@ async def list_deals():
 @app.get("/deals/{deal_id}")
 async def get_deal(deal_id: str):
     """Get specific deal review details"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -1899,7 +1858,7 @@ async def get_deal(deal_id: str):
 
 @app.get("/deals/{deal_id}/comments")
 async def get_deal_comments(deal_id: str):
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         cursor.execute('SELECT id, comment, created_at FROM deal_comments WHERE deal_id = ? ORDER BY created_at DESC', (deal_id,))
@@ -1917,7 +1876,7 @@ class NewComment(BaseModel):
 async def add_deal_comment(deal_id: str, payload: NewComment):
     if not payload.comment or not payload.comment.strip():
         raise HTTPException(status_code=400, detail="Comment cannot be empty")
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     try:
         cursor.execute('INSERT INTO deal_comments (deal_id, comment) VALUES (?, ?)', (deal_id, payload.comment.strip()))
@@ -2004,7 +1963,7 @@ async def transcribe_audio(file: UploadFile = File(...)):
 @app.get("/dashboard/stats")
 async def get_dashboard_stats():
     """Get dashboard statistics: total calls, average score, pass percentage"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2033,7 +1992,7 @@ async def get_dashboard_stats():
 @app.get("/dashboard/performance")
 async def get_dashboard_performance():
     """Get monthly performance data for chart"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2084,7 +2043,7 @@ async def get_dashboard_performance():
 @app.get("/dashboard/executives")
 async def get_executive_scoreboard():
     """Get executive scoreboard ranked by average score"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2118,7 +2077,7 @@ async def get_executive_scoreboard():
 @app.get("/dashboard/call-recordings")
 async def get_latest_call_recordings(limit: int = 10):
     """Get latest call recordings from call_records table"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2197,81 +2156,20 @@ async def get_latest_call_recordings(limit: int = 10):
 
 @app.get("/dashboard/charts/pie")
 async def get_pie_chart_data():
-    """Get pie chart data for executive board"""
-    conn = sqlite3.connect('deal_reviews.db')
-    cursor = conn.cursor()
-    
-    try:
-        # Get data grouped by deal outcome
-        cursor.execute('''
-            SELECT 
-                deal_outcome,
-                COUNT(*) as count
-            FROM deal_reviews
-            WHERE deal_outcome IS NOT NULL
-            GROUP BY deal_outcome
-        ''')
-        
-        rows = cursor.fetchall()
-        data = []
-        colors = {
-            'closed': '#ff6b9d',
-            'not_closed': '#ff8c42',
-            'pending': '#4ecdc4'
-        }
-        
-        for row in rows:
-            outcome = row[0] or 'unknown'
-            count = row[1] or 0
-            data.append({
-                "label": outcome,
-                "value": count,
-                "color": colors.get(outcome, '#999999')
-            })
-        
-        return JSONResponse(data)
-    finally:
-        conn.close()
+    """Get pie chart data for executive board - uses same logic as filtered but without filters"""
+    # Use the filtered endpoint logic with no filters (All agents)
+    return await get_filtered_pie_chart_data(agent=None, team=None)
 
 @app.get("/dashboard/charts/bar")
 async def get_bar_chart_data():
-    """Get bar chart data for executive board"""
-    conn = sqlite3.connect('deal_reviews.db')
-    cursor = conn.cursor()
-    
-    try:
-        # Get top executives with their scores
-        cursor.execute('''
-            SELECT 
-                sales_rep,
-                AVG(rubric_percentage) as avg_score
-            FROM call_records
-            WHERE sales_rep IS NOT NULL AND sales_rep != ''
-            GROUP BY sales_rep
-            ORDER BY avg_score DESC
-            LIMIT 19
-        ''')
-        
-        rows = cursor.fetchall()
-        data = []
-        colors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da']
-        
-        for idx, row in enumerate(rows):
-            data.append({
-                "index": idx,
-                "name": row[0] or 'Unknown',
-                "score": round(row[1] or 0, 1),
-                "color": colors[idx % len(colors)]
-            })
-        
-        return JSONResponse(data)
-    finally:
-        conn.close()
+    """Get bar chart data for executive board - uses same logic as filtered but without filters"""
+    # Use the filtered endpoint logic with no filters (All agents)
+    return await get_filtered_bar_chart_data(agent=None, team=None)
 
 @app.get("/dashboard/call-recordings/all")
 async def get_all_call_recordings(agent: str = None):
     """Get all call recordings for Executive Board history, optionally filtered by agent"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2359,7 +2257,7 @@ async def get_all_call_recordings(agent: str = None):
 @app.get("/dashboard/filters/agents")
 async def get_agents_list():
     """Get list of all agents for filter dropdown"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2385,7 +2283,7 @@ async def get_teams_list():
 @app.get("/dashboard/charts/pie/filtered")
 async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optional[str] = None):
     """Get pie chart data (main categories average) with filters"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
@@ -2398,51 +2296,89 @@ async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optiona
             'Closing': ['Thanking Customer', 'Closing Script']
         }
         
-        # Build WHERE clause for filters
+        # Build WHERE clause for filters - use call_records table
         where_clauses = []
         params = []
         
-        if agent:
-            where_clauses.append("dr.sales_rep = ?")
+        if agent and agent != 'All':
+            where_clauses.append("cr.sales_rep = ?")
             params.append(agent)
         
         # Team filter would go here when team field is added
         # if team:
-        #     where_clauses.append("dr.team = ?")
+        #     where_clauses.append("cr.team = ?")
         #     params.append(team)
         
         where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
         
-        # Get all deal_ids matching filters
+        # Get all deal_ids matching filters from call_records
         cursor.execute(f'''
-            SELECT DISTINCT deal_id
-            FROM deal_reviews dr
-            WHERE {where_sql}
+            SELECT DISTINCT cr.deal_id, cr.criteria_scores
+            FROM call_records cr
+            WHERE {where_sql} AND cr.criteria_scores IS NOT NULL AND cr.criteria_scores != ''
         ''', params)
         
-        deal_ids = [row[0] for row in cursor.fetchall()]
+        rows = cursor.fetchall()
         
-        if not deal_ids:
+        if not rows:
             return JSONResponse([])
         
-        # Get criteria scores for these deals - calculate percentage per call then average
-        placeholders = ','.join(['?'] * len(deal_ids))
-        cursor.execute(f'''
-            SELECT deal_id, criteria_name, score, max_score
-            FROM deal_criteria_scores
-            WHERE deal_id IN ({placeholders})
-            ORDER BY deal_id, criteria_name
-        ''', deal_ids)
+        # Parse criteria_scores JSON from call_records and also check deal_criteria_scores as fallback
+        all_criteria_data = []
+        deal_ids = []
         
-        criteria_rows = cursor.fetchall()
-        
-        # Group by deal_id first, then calculate category percentages per call
-        deals_data = {}
-        for row in criteria_rows:
+        for row in rows:
             deal_id = row[0]
-            criteria_name = row[1]
-            score = row[2] or 0
-            max_score = row[3] or 0
+            criteria_json = row[1]
+            deal_ids.append(deal_id)
+            
+            # Try to parse JSON from call_records
+            if criteria_json:
+                try:
+                    criteria_list = json.loads(criteria_json)
+                    for crit in criteria_list:
+                        # Use points_awarded and max_points (as stored in JSON)
+                        # points_awarded is the actual numeric score (0 to max_points)
+                        points = crit.get('points_awarded', 0)
+                        max_points = crit.get('max_points', 0)
+                        all_criteria_data.append({
+                            'deal_id': deal_id,
+                            'criteria_name': crit.get('name', ''),
+                            'score': int(points) if points is not None else 0,
+                            'max_score': int(max_points) if max_points is not None else 0
+                        })
+                except:
+                    pass
+        
+        # Also get from deal_criteria_scores for deals not in call_records or as supplement
+        if deal_ids:
+            placeholders = ','.join(['?'] * len(deal_ids))
+            cursor.execute(f'''
+                SELECT deal_id, criteria_name, score, max_score
+                FROM deal_criteria_scores
+                WHERE deal_id IN ({placeholders})
+            ''', deal_ids)
+            
+            for row in cursor.fetchall():
+                # Only add if not already in all_criteria_data
+                if not any(d['deal_id'] == row[0] and d['criteria_name'] == row[1] for d in all_criteria_data):
+                    all_criteria_data.append({
+                        'deal_id': row[0],
+                        'criteria_name': row[1],
+                        'score': row[2] or 0,
+                        'max_score': row[3] or 0
+                    })
+        
+        if not all_criteria_data:
+            return JSONResponse([])
+        
+        # Group by deal_id first, then calculate category points per call
+        deals_data = {}
+        for crit_data in all_criteria_data:
+            deal_id = crit_data['deal_id']
+            criteria_name = crit_data['criteria_name']
+            score = crit_data['score']
+            max_score = crit_data['max_score']
             
             if deal_id not in deals_data:
                 deals_data[deal_id] = {cat: {'score': 0, 'max_score': 0} for cat in category_map.keys()}
@@ -2454,15 +2390,24 @@ async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optiona
                     deals_data[deal_id][category]['max_score'] += max_score
                     break
         
-        # Calculate percentage for each category in each call, then average
-        category_percentages = {cat: [] for cat in category_map.keys()}
+        # Calculate average points for each category across all filtered calls
+        # For each category:
+        #   1. For each call, sum all subcategory scores within that category
+        #   2. Then average across all calls: (sum1 + sum2 + ...) / number_of_calls
+        # Example: If Lakshmi has 1 call with Greetings subcategories totaling 5 points,
+        #          average = 5 / 1 = 5 points
+        #          If Lakshmi has 2 calls with Greetings totals [5, 3],
+        #          average = (5 + 3) / 2 = 4 points
+        category_points = {cat: {'total_score': 0, 'count': 0} for cat in category_map.keys()}
         for deal_id, categories in deals_data.items():
             for category, totals in categories.items():
-                if totals['max_score'] > 0:
-                    percentage = (totals['score'] / totals['max_score']) * 100
-                    category_percentages[category].append(percentage)
+                if totals['max_score'] > 0:  # Only count if category has criteria
+                    # Sum the category points from this call (already summed subcategories)
+                    category_points[category]['total_score'] += totals['score']
+                    # Count how many calls have this category
+                    category_points[category]['count'] += 1
         
-        # Calculate averages and format data
+        # Calculate averages and format data - return points, not percentages
         data = []
         colors = {
             'Greetings': '#ff6b9d',
@@ -2472,12 +2417,13 @@ async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optiona
             'Closing': '#aa96da'
         }
         
-        for category, percentages in category_percentages.items():
-            if percentages:
-                avg_percentage = sum(percentages) / len(percentages)
+        for category, points_data in category_points.items():
+            if points_data['count'] > 0:
+                # Average points = sum of all category points from filtered calls / number of calls
+                avg_points = points_data['total_score'] / points_data['count']
                 data.append({
                     "label": category,
-                    "value": round(avg_percentage, 1),
+                    "value": round(avg_points, 1),
                     "color": colors.get(category, '#999999')
                 })
         
@@ -2488,73 +2434,116 @@ async def get_filtered_pie_chart_data(agent: Optional[str] = None, team: Optiona
 @app.get("/dashboard/charts/bar/filtered")
 async def get_filtered_bar_chart_data(agent: Optional[str] = None, team: Optional[str] = None):
     """Get bar chart data (subcategories average) with filters"""
-    conn = sqlite3.connect('deal_reviews.db')
+    conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
-        # Build WHERE clause for filters
+        # Build WHERE clause for filters - use call_records table
         where_clauses = []
         params = []
         
-        if agent:
-            where_clauses.append("dr.sales_rep = ?")
+        if agent and agent != 'All':
+            where_clauses.append("cr.sales_rep = ?")
             params.append(agent)
         
         # Team filter would go here when team field is added
         # if team:
-        #     where_clauses.append("dr.team = ?")
+        #     where_clauses.append("cr.team = ?")
         #     params.append(team)
         
         where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
         
-        # Get all deal_ids matching filters
+        # Get all deal_ids and criteria_scores matching filters from call_records
         cursor.execute(f'''
-            SELECT DISTINCT deal_id
-            FROM deal_reviews dr
-            WHERE {where_sql}
+            SELECT DISTINCT cr.deal_id, cr.criteria_scores
+            FROM call_records cr
+            WHERE {where_sql} AND cr.criteria_scores IS NOT NULL AND cr.criteria_scores != ''
         ''', params)
         
-        deal_ids = [row[0] for row in cursor.fetchall()]
+        rows = cursor.fetchall()
         
-        if not deal_ids:
+        if not rows:
             return JSONResponse([])
         
-        # Get criteria scores for these deals - calculate percentage per call then average
-        placeholders = ','.join(['?'] * len(deal_ids))
-        cursor.execute(f'''
-            SELECT criteria_name, score, max_score
-            FROM deal_criteria_scores
-            WHERE deal_id IN ({placeholders})
-        ''', deal_ids)
+        # Parse criteria_scores JSON from call_records
+        all_criteria_data = []
+        deal_ids = []
         
-        criteria_rows = cursor.fetchall()
+        for row in rows:
+            deal_id = row[0]
+            criteria_json = row[1]
+            deal_ids.append(deal_id)
+            
+            # Try to parse JSON from call_records
+            if criteria_json:
+                try:
+                    criteria_list = json.loads(criteria_json)
+                    for crit in criteria_list:
+                        # Use points_awarded and max_points (as stored in JSON)
+                        # points_awarded is the actual numeric score (0 to max_points)
+                        points = crit.get('points_awarded', 0)
+                        max_points = crit.get('max_points', 0)
+                        all_criteria_data.append({
+                            'criteria_name': crit.get('name', ''),
+                            'score': int(points) if points is not None else 0,
+                            'max_score': int(max_points) if max_points is not None else 0
+                        })
+                except:
+                    pass
         
-        # Group by criteria_name and calculate average percentage
+        # Also get from deal_criteria_scores as fallback
+        if deal_ids:
+            placeholders = ','.join(['?'] * len(deal_ids))
+            cursor.execute(f'''
+                SELECT criteria_name, score, max_score
+                FROM deal_criteria_scores
+                WHERE deal_id IN ({placeholders})
+            ''', deal_ids)
+            
+            for row in cursor.fetchall():
+                all_criteria_data.append({
+                    'criteria_name': row[0],
+                    'score': row[1] or 0,
+                    'max_score': row[2] or 0
+                })
+        
+        if not all_criteria_data:
+            return JSONResponse([])
+        
+        # Group by criteria_name and calculate average points (not percentages)
+        # For each subcategory (criteria):
+        #   1. Collect all scores for that criteria from filtered calls
+        #   2. Average: (score1 + score2 + ...) / number_of_calls
+        # Example: If Lakshmi has 1 call with "Brand Intro" score 3,
+        #          average = 3 / 1 = 3 points
+        #          If Lakshmi has 3 calls with "Brand Intro" scores [3, 2, 3],
+        #          average = (3 + 2 + 3) / 3 = 2.67 points
         criteria_data = {}
-        for row in criteria_rows:
-            criteria_name = row[0]
-            score = row[1] or 0
-            max_score = row[2] or 0
+        for crit_data in all_criteria_data:
+            criteria_name = crit_data['criteria_name']
+            score = crit_data['score']
             
-            if criteria_name not in criteria_data:
-                criteria_data[criteria_name] = {'percentages': [], 'count': 0}
+            if criteria_name and criteria_name not in criteria_data:
+                criteria_data[criteria_name] = {'scores': [], 'count': 0}
             
-            if max_score > 0:
-                percentage = (score / max_score) * 100
-                criteria_data[criteria_name]['percentages'].append(percentage)
+            if criteria_name:
+                # Store actual points from each call for this criteria
+                criteria_data[criteria_name]['scores'].append(score)
                 criteria_data[criteria_name]['count'] += 1
         
-        # Calculate averages
+        # Calculate averages - return points, not percentages
+        # Average = sum of all scores for this criteria across all filtered calls / number of calls
         data = []
         colors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da', '#c7ceea', '#ffd3a5', '#fd9853']
         
         for idx, (criteria_name, values) in enumerate(criteria_data.items()):
-            if values['percentages']:
-                avg_percentage = sum(values['percentages']) / len(values['percentages'])
+            if values['scores']:
+                # Average points across all filtered calls for this subcategory
+                avg_points = sum(values['scores']) / len(values['scores'])
                 data.append({
                     "index": idx,
                     "name": criteria_name,
-                    "score": round(avg_percentage, 1),
+                    "score": round(avg_points, 1),
                     "color": colors[idx % len(colors)]
                 })
         
