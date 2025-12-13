@@ -13,10 +13,10 @@ criteria:
 
   - id: brand_intro
     name: "Brand Intro"
-    description: "Agent must introduce the brand name (Adityaram Property or Adityaram) to the customer with pride and enthusiasm. Must mention the company name clearly. Should establish credibility as a real estate developer. Look for: brand name clearly mentioned (Adityaram Property or Adityaram), positive and proud tone when mentioning brand, establishing company credibility, enthusiastic delivery. Score 'no' if brand name is not mentioned, mentioned casually without pride, or if agent seems disinterested when introducing the brand."
+    description: "Agent must introduce the brand name to the customer with pride and enthusiasm. Must mention the company name clearly. Acceptable variations: 'Adityaram Property', 'Adithiram Property', 'Adityaram Properties', 'Adithiram Properties', 'Adityaram', or 'Adithiram'. Should establish credibility as a real estate developer. Look for: brand name clearly mentioned (any acceptable variation), positive and proud tone when mentioning brand, establishing company credibility, enthusiastic delivery. Score 'yes' if brand name is clearly mentioned with positive tone. Score 'no' if brand name is not mentioned, mentioned casually without pride, or if agent seems disinterested when introducing the brand."
     max_points: 3
     levels:
-      - { label: "Yes", points: 3, descriptors: ["Brand name clearly mentioned", "Positive and proud tone", "Established credibility", "Enthusiastic delivery"] }
+      - { label: "Yes", points: 3, descriptors: ["Brand name clearly mentioned (any acceptable variation)", "Positive and proud tone", "Established credibility", "Enthusiastic delivery"] }
       - { label: "No",  points: 0, descriptors: ["Brand name not mentioned", "Casual or disinterested tone", "No credibility establishment", "Lack of enthusiasm"] }
       - { label: "NA",  points: 3, descriptors: ["Not applicable to this call context"] }
 
@@ -31,11 +31,11 @@ criteria:
 
   - id: reaching_decision_maker
     name: "Reaching Decision Maker/RPC"
-    description: "Agent must confirm they are speaking with the right person (decision maker) or right person to contact (RPC) for a better conversation. Must verify they have the correct contact. Look for: verification of decision-making authority or confirmation of correct contact person, asking if they can make decisions, checking if customer is the right person to speak with, confirming customer name or contact details. Score 'no' if agent doesn't verify decision maker status, doesn't confirm customer identity, speaks to wrong person, or doesn't confirm contact details."
+    description: "Agent must confirm they are speaking with the right person (decision maker) or right person to contact (RPC) for a better conversation. Must verify they have the correct contact. Look for: confirmation of customer name or identity (e.g., asking 'Am I speaking to [name]?', confirming customer responded 'Yes'), verification of decision-making authority or confirmation of correct contact person, checking if customer is the right person to speak with. Accept simple confirmation like customer saying 'Yes' when agent asks if they're speaking to the right person. Score 'yes' if agent confirms customer identity or gets confirmation they're speaking to the right person. Score 'no' if agent doesn't verify customer identity at all, speaks to wrong person, or doesn't confirm contact details."
     max_points: 2
     levels:
-      - { label: "Yes", points: 2, descriptors: ["Verified decision maker status or correct contact", "Confirmed customer identity", "Checked if right person to speak with", "Verified contact information"] }
-      - { label: "No",  points: 0, descriptors: ["No verification of decision maker", "Didn't confirm customer identity", "Speaking to wrong person", "Assumed without checking"] }
+      - { label: "Yes", points: 2, descriptors: ["Confirmed customer identity or name", "Got confirmation they're speaking to right person", "Verified decision maker status or correct contact", "Customer confirmed they are the right person"] }
+      - { label: "No",  points: 0, descriptors: ["No verification of customer identity", "Didn't confirm customer name or identity", "Speaking to wrong person", "Assumed without checking"] }
       - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
 
   - id: effective_probing
@@ -166,9 +166,9 @@ criteria:
 
   - id: closing_script
     name: "Closing Script"
-    description: "Agent must follow proper closing with brand name. Opening AND closing of the call should include brand name (Adityaram Property). Closing should include: confirmation of communication method for sharing information (WhatsApp, email, etc.), mention booking advance or next steps if applicable, positive closing statement. Look for: brand name mentioned in opening or closing, proper closing script followed, confirmed communication method for sharing information, mentioned booking advance if applicable, positive closing statement. Score 'no' if brand name missing in both opening and closing, improper closing, missing key closing elements, or incomplete closing."
+    description: "Agent must follow proper closing script with brand name. CORE REQUIREMENT: Opening AND closing of the call must include brand name (Adityaram Property, Adithiram Property, or Adityaram/Adithiram). Closing should include a positive closing statement with brand name (e.g., 'Thank you for choosing Adityaram Property', 'Thank you for choosing Adithiram Properties'). Additional elements (confirmation of communication method for sharing information like WhatsApp, mention of booking advance or next steps) are good but not mandatory if brand name is present in both opening and closing. Look for: brand name mentioned in BOTH opening AND closing (this is the primary requirement), positive closing statement, proper closing script. Accept variations like 'Adithiram Property', 'Adityaram Property', 'Adithiram Properties' - all are valid. Score 'yes' if brand name is clearly mentioned in both opening and closing with a positive closing statement. Score 'no' if brand name is missing in opening OR closing, or if there's no proper closing statement."
     max_points: 2
     levels:
-      - { label: "Yes", points: 2, descriptors: ["Brand name in opening or closing", "Proper closing script", "Confirmed communication method for sharing", "Positive closing", "All key elements present"] }
-      - { label: "No",  points: 0, descriptors: ["Brand name missing in both opening and closing", "Improper closing", "Missing key elements", "No closing script", "Incomplete closing"] }
+      - { label: "Yes", points: 2, descriptors: ["Brand name in BOTH opening AND closing", "Positive closing statement with brand name", "Proper closing script", "Acceptable variations of brand name (Adityaram/Adithiram Property/Properties)"] }
+      - { label: "No",  points: 0, descriptors: ["Brand name missing in opening OR closing", "No proper closing statement", "Improper closing", "No closing script"] }
       - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
