@@ -50,9 +50,15 @@ def _detect_mime(path: Path) -> str:
 
 
 def transcribe_audio_file(audio_path: Path, *, model_id: str = "scribe_v1") -> 'TranscribeResponse':
-    api_key = os.getenv("ELEVENLABS_API_KEY")
-    if not api_key:
-        raise ASRClientError("ELEVENLABS API key not set (env ELEVENLABS or ELEVENLABS_API_KEY)")
+    # Try multiple environment variable names for API key
+    api_key = os.getenv("ELEVENLABS_API_KEY") or os.getenv("ELEVENLABS")
+    if not api_key or not api_key.strip():
+        raise ASRClientError("ELEVENLABS API key not set. Please set ELEVENLABS_API_KEY environment variable with a valid ElevenLabs API key.")
+    
+    # Validate API key format (ElevenLabs API keys are typically long alphanumeric strings)
+    api_key = api_key.strip()
+    if len(api_key) < 20:
+        raise ASRClientError(f"ELEVENLABS_API_KEY appears to be invalid (too short: {len(api_key)} characters). Please check your API key.")
 
     if not audio_path.exists():
         raise ASRClientError(f"Audio file not found: {audio_path}")
@@ -60,8 +66,17 @@ def transcribe_audio_file(audio_path: Path, *, model_id: str = "scribe_v1") -> '
     url = "https://api.elevenlabs.io/v1/speech-to-text"
     mime_type = _detect_mime(audio_path)
 
+    # Read the entire file into memory to ensure complete upload
+    # This fixes the issue where only partial audio was being transcribed
+    with open(audio_path, "rb") as f:
+        file_content = f.read()
+    
+    # Get file size for logging
+    file_size_mb = len(file_content) / (1024 * 1024)
+    print(f"[ElevenLabs] Transcribing file: {audio_path.name}, size: {file_size_mb:.2f} MB")
+    
     files = {
-        "file": (audio_path.name, open(audio_path, "rb"), mime_type),
+        "file": (audio_path.name, file_content, mime_type),
     }
     data = {
         "model_id": model_id,
@@ -75,16 +90,25 @@ def transcribe_audio_file(audio_path: Path, *, model_id: str = "scribe_v1") -> '
     }
 
     try:
-        resp = requests.post(url, headers=headers, data=data, files=files, timeout=300)
+        # Increased timeout to handle large files (up to 10 minutes)
+        # For very long audio files, ElevenLabs may take longer to process
+        timeout_seconds = max(600, int(file_size_mb * 60))  # At least 10 minutes, or 1 minute per MB
+        print(f"[ElevenLabs] Using timeout: {timeout_seconds} seconds")
+        print(f"API KEY: {api_key}")
+        resp = requests.post(url, headers=headers, data=data, files=files, timeout=timeout_seconds)
         resp.raise_for_status()
         payload: Dict = resp.json()
+        print(f"[ElevenLabs] Transcription completed successfully")
+    except requests.exceptions.HTTPError as e:
+        try:
+            error_detail = e.response.json().get("detail", {}).get("message", str(e))
+        except:
+            error_detail = str(e)
+        raise ASRClientError(f"ElevenLabs API error ({e.response.status_code}): {error_detail}")
+    except requests.exceptions.Timeout as e:
+        raise ASRClientError(f"Transcription request timed out after {timeout_seconds} seconds. The audio file may be too long. Error: {e}")
     except Exception as e:
         raise ASRClientError(f"Transcription request failed: {e}") from e
-    finally:
-        try:
-            files["file"][1].close()
-        except Exception:
-            pass
 
     # Parse the payload into our response model and segments
     language_code = payload.get("language_code", "")

@@ -24,6 +24,8 @@ function App() {
   const [selectedCallResult, setSelectedCallResult] = React.useState(null)
   const [isExecutiveRubricOpen, setIsExecutiveRubricOpen] = React.useState(false)
   const [loadingCallDetails, setLoadingCallDetails] = React.useState(false)
+  const [showSuggestions, setShowSuggestions] = React.useState(false)
+  const [highlightedIndex, setHighlightedIndex] = React.useState(-1)
   
   // Call Audit state
   const [audioFile, setAudioFile] = React.useState(null)
@@ -476,6 +478,24 @@ function App() {
               try {
                 const json = JSON.parse(xhr.responseText)
                 setFinalReport(json)
+                // Extract and set scoring data for display
+                if (json.rubric_result) {
+                  setResult({
+                    rubric_title: 'Empire Pre-Sales Call — Quality Rubric',
+                    total_points: json.rubric_result.total_points || 100,
+                    total_score: json.rubric_result.total_score || 0,
+                    criteria: (json.rubric_result.criteria || json.criteria_scores || []).map((c, i) => ({
+                      id: String(i),
+                      name: c.name || c.criteria_name,
+                      description: c.rationale || c.description || '',
+                      max_points: c.max_points || c.max_score,
+                      points_awarded: c.points_awarded || c.score,
+                      rationale: c.rationale || ''
+                    })),
+                    metadata: json.rubric_result.metadata || {},
+                    passed: (json.rubric_percentage || (json.rubric_result.total_score && json.rubric_result.total_points ? Math.round((json.rubric_result.total_score / json.rubric_result.total_points) * 100) : 0)) >= 60
+                  })
+                }
                 setStage('done')
                 resolve()
               } catch (err) {
@@ -912,13 +932,116 @@ function App() {
         {activeView === 'executive-board' && (
           <div className="executive-board-content">
             <div className="top-bar">
-              <input
-                type="text"
-                className="search-input"
-                placeholder="Search by Name, Team ..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+              <div className="search-container">
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder="Search by Name..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value)
+                    setShowSuggestions(e.target.value.length > 0)
+                    setHighlightedIndex(-1)
+                  }}
+                  onFocus={() => {
+                    if (searchQuery.length > 0) {
+                      setShowSuggestions(true)
+                    }
+                  }}
+                  onBlur={() => {
+                    // Delay hiding suggestions to allow click events
+                    setTimeout(() => {
+                      setShowSuggestions(false)
+                      setHighlightedIndex(-1)
+                    }, 200)
+                  }}
+                  onKeyDown={(e) => {
+                    // Get suggestions for keyboard navigation
+                    const allNames = new Set()
+                    agentsList.forEach(name => {
+                      if (name && typeof name === 'string') {
+                        allNames.add(name)
+                      }
+                    })
+                    allCallRecordings.forEach(rec => {
+                      if (rec.executive_name) allNames.add(rec.executive_name)
+                      if (rec.sales_rep) allNames.add(rec.sales_rep)
+                    })
+                    
+                    const suggestions = Array.from(allNames)
+                      .filter(name => name.toLowerCase().startsWith(searchQuery.toLowerCase()))
+                      .sort()
+                      .slice(0, 10)
+                    
+                    if (suggestions.length === 0) return
+                    
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      setShowSuggestions(true)
+                      setHighlightedIndex(prev => 
+                        prev < suggestions.length - 1 ? prev + 1 : prev
+                      )
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      setShowSuggestions(true)
+                      setHighlightedIndex(prev => prev > 0 ? prev - 1 : -1)
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault()
+                      if (highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
+                        const selectedName = suggestions[highlightedIndex]
+                        setSelectedAgent(selectedName)
+                        setSearchQuery('')
+                        setShowSuggestions(false)
+                        setHighlightedIndex(-1)
+                      }
+                    } else if (e.key === 'Escape') {
+                      setShowSuggestions(false)
+                      setHighlightedIndex(-1)
+                    }
+                  }}
+                />
+                {showSuggestions && searchQuery.length > 0 && (() => {
+                  // Get unique names from agentsList and allCallRecordings
+                  const allNames = new Set()
+                  agentsList.forEach(name => {
+                    if (name && typeof name === 'string') {
+                      allNames.add(name)
+                    }
+                  })
+                  allCallRecordings.forEach(rec => {
+                    if (rec.executive_name) allNames.add(rec.executive_name)
+                    if (rec.sales_rep) allNames.add(rec.sales_rep)
+                  })
+                  
+                  // Filter names that start with search query (case-insensitive)
+                  const suggestions = Array.from(allNames)
+                    .filter(name => name.toLowerCase().startsWith(searchQuery.toLowerCase()))
+                    .sort()
+                    .slice(0, 10) // Limit to 10 suggestions
+                  
+                  if (suggestions.length === 0) return null
+                  
+                  return (
+                    <div className="search-suggestions">
+                      {suggestions.map((name, idx) => (
+                        <div
+                          key={idx}
+                          onClick={() => {
+                            setSelectedAgent(name)
+                            setSearchQuery('')
+                            setShowSuggestions(false)
+                            setHighlightedIndex(-1)
+                          }}
+                          className={`suggestion-item ${highlightedIndex === idx ? 'highlighted' : ''}`}
+                          onMouseEnter={() => setHighlightedIndex(idx)}
+                        >
+                          {name}
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })()}
+              </div>
               <select
                 className="filter-select"
                 value={selectedAgent}
@@ -931,8 +1054,8 @@ function App() {
                   ))
                 ) : (
                   <>
-                    <option value="Lakshmi">Lakshmi</option>
-                    <option value="John">John</option>
+                <option value="Lakshmi">Lakshmi</option>
+                <option value="John">John</option>
                     <option value="Priya">Priya</option>
                     <option value="Arun">Arun</option>
                     <option value="Sundar">Sundar</option>
@@ -951,7 +1074,6 @@ function App() {
                   ))}
                 </select>
               )}
-              <div className="user-box">Name: Leroy</div>
             </div>
 
             <div className="executive-scoreboard-card">
@@ -971,11 +1093,10 @@ function App() {
                     // Apply team filter
                     const matchesTeam = !selectedTeam || 
                       (r.team && r.team.toLowerCase().includes(selectedTeam.toLowerCase()))
-                    // Apply search filter if provided
+                    // Apply search filter if provided (only by name, must start with query)
                     const matchesSearch = !searchQuery || 
-                      (r.executive_name && r.executive_name.toLowerCase().includes(searchQuery.toLowerCase())) || 
-                      (r.sales_rep && r.sales_rep.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                      (r.call_record && r.call_record.toLowerCase().includes(searchQuery.toLowerCase()))
+                      (r.executive_name && r.executive_name.toLowerCase().startsWith(searchQuery.toLowerCase())) || 
+                      (r.sales_rep && r.sales_rep.toLowerCase().startsWith(searchQuery.toLowerCase()))
                     return matchesAgent && matchesTeam && matchesSearch
                   })
                   .map((recording, idx) => (
@@ -1084,40 +1205,40 @@ function App() {
                           }
                           return tickValues.map((val) => {
                             const y = 280 - (val / scaleMax) * 220
-                            return (
-                              <g key={val}>
-                                <line x1="80" y1={y} x2="450" y2={y} stroke="#CCCCCC" strokeWidth="1" />
-                                <text x="75" y={y + 4} textAnchor="end" fontSize="10" fill="#666">{val}</text>
-                              </g>
-                            )
+                          return (
+                            <g key={val}>
+                              <line x1="80" y1={y} x2="450" y2={y} stroke="#CCCCCC" strokeWidth="1" />
+                              <text x="75" y={y + 4} textAnchor="end" fontSize="10" fill="#666">{val}</text>
+                            </g>
+                          )
                           })
                         })()}
                         {(() => {
                           const maxScore = Math.max(...barChartData.map(item => item.score || 0), 12)
                           const scaleMax = Math.ceil(maxScore / 2) * 2
                           return barChartData.slice(0, 15).map((item, idx) => {
-                            const barCount = Math.min(barChartData.length, 15)
-                            const barWidth = 350 / barCount
-                            const x = 80 + idx * barWidth + barWidth * 0.1
-                            const width = barWidth * 0.8
+                          const barCount = Math.min(barChartData.length, 15)
+                          const barWidth = 350 / barCount
+                          const x = 80 + idx * barWidth + barWidth * 0.1
+                          const width = barWidth * 0.8
                             const height = (item.score / scaleMax) * 220
-                            const y = 280 - height
-                            const labelY = y - 5
+                          const y = 280 - height
+                          const labelY = y - 5
                             // Consistent color palette for parameters - must match legend
                             const chartColors = ['#ff6b9d', '#4ecdc4', '#95e1d3', '#f38181', '#aa96da', '#c7ceea', '#ffd3a5', '#fd9853', '#22c55e', '#f59e0b', '#a78bfa', '#fb7185', '#34d399', '#fbbf24', '#60a5fa']
                             // Use parameter color from legend (item.color or fallback to chartColors)
                             const paramColor = item.color || chartColors[idx % chartColors.length]
-                            return (
-                              <g key={idx}>
-                                  <rect x={x} y={y} width={width} height={height} fill={paramColor} rx="2" stroke="#fff" strokeWidth="1" />
-                                <text x={x + width / 2} y={labelY < 10 ? y + 15 : labelY} textAnchor="middle" fontSize="9" fill="#000" fontWeight="600">
+                          return (
+                            <g key={idx}>
+                                <rect x={x} y={y} width={width} height={height} fill={paramColor} rx="2" stroke="#fff" strokeWidth="1" />
+                              <text x={x + width / 2} y={labelY < 10 ? y + 15 : labelY} textAnchor="middle" fontSize="9" fill="#000" fontWeight="600">
                                   {Math.round(item.score)}
-                                </text>
+                              </text>
                               <text x={x + width / 2} y="300" textAnchor="middle" fontSize="7" fill="#666">
                                 {item.name.length > 15 ? item.name.substring(0, 12) + '...' : item.name}
                               </text>
                             </g>
-                            )
+                          )
                           })
                         })()}
                         <line x1="80" y1="280" x2="450" y2="280" stroke="#999" strokeWidth="2" />
@@ -1286,7 +1407,8 @@ function App() {
                     <div className="tile-label">Overall Summary</div>
                     <div className="summary-content">
                       <div className="review-text">{finalReport.overall_summary}</div>
-                      {finalReport.call_emotion && (
+                      {/* SER (Speech Emotion Recognition) using AWS endpoints - COMMENTED OUT */}
+                      {/* {finalReport.call_emotion && (
                         <div className="emotion-section">
                           <div className="emotion-header">
                             <div className="emotion-label">Call Emotion:</div>
@@ -1295,7 +1417,7 @@ function App() {
                             </div>
                           </div>
                         </div>
-                      )}
+                      )} */}
                     </div>
                   </section>
 

@@ -20,7 +20,8 @@ from .grader import TranscriptGrader
 from .asr_client import transcribe_audio_file, segments_to_transcript_text, ASRClientError
 from .openai_client import OpenAIClient
 from .bedrock_client import BedrockClient
-from .ser_hf_audio import predict_emotion_hf_audio, predict_emotion_distribution
+# SER (Speech Emotion Recognition) using AWS SageMaker endpoints - COMMENTED OUT
+# from .ser_hf_audio import predict_emotion_hf_audio, predict_emotion_distribution
 from .prompting import try_load_json
 from functools import lru_cache
 import hashlib
@@ -107,108 +108,108 @@ def init_db():
         
         # Create all tables - these will only be created if they don't exist
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS deal_reviews (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                deal_id TEXT UNIQUE,
-                client_name TEXT,
-                sales_rep TEXT,
-                call_date TIMESTAMP,
-                transcript TEXT,
-                deal_outcome TEXT CHECK(deal_outcome IN ('closed', 'not_closed', 'pending')),
-                overall_score REAL,
-                max_score REAL,
-                failure_reasons TEXT, -- JSON array
-                rep_mistakes TEXT,    -- JSON array
-                improvement_suggestions TEXT, -- JSON array
-                key_insights TEXT,
-                next_steps TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS deal_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            deal_id TEXT UNIQUE,
+            client_name TEXT,
+            sales_rep TEXT,
+            call_date TIMESTAMP,
+            transcript TEXT,
+            deal_outcome TEXT CHECK(deal_outcome IN ('closed', 'not_closed', 'pending')),
+            overall_score REAL,
+            max_score REAL,
+            failure_reasons TEXT, -- JSON array
+            rep_mistakes TEXT,    -- JSON array
+            improvement_suggestions TEXT, -- JSON array
+            key_insights TEXT,
+            next_steps TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS deal_criteria_scores (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                deal_id TEXT,
-                criteria_name TEXT,
-                score REAL,
-                max_score REAL,
-                rationale TEXT,
-                FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS deal_criteria_scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            deal_id TEXT,
+            criteria_name TEXT,
+            score REAL,
+            max_score REAL,
+            rationale TEXT,
+            FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
+        )
+    ''')
+    
         # Cache tables for transcription and analysis
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS transcription_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_hash TEXT UNIQUE,
-                filename TEXT,
-                transcript TEXT,
-                language_code TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS transcription_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_hash TEXT UNIQUE,
+            filename TEXT,
+            transcript TEXT,
+            language_code TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS analysis_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                content_hash TEXT UNIQUE,
-                deal_id TEXT,
-                analysis_type TEXT, -- 'deal_review' or 'final_report'
-                result_data TEXT, -- JSON data
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS analysis_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content_hash TEXT UNIQUE,
+            deal_id TEXT,
+            analysis_type TEXT, -- 'deal_review' or 'final_report'
+            result_data TEXT, -- JSON data
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
         # Comments for deals
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS deal_comments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                deal_id TEXT,
-                comment TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS deal_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            deal_id TEXT,
+            comment TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (deal_id) REFERENCES deal_reviews (deal_id)
+        )
+    ''')
+    
         # New comprehensive call records table
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS call_records (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                deal_id TEXT UNIQUE,
-                client_name TEXT,
-                sales_rep TEXT,
-                call_date TIMESTAMP,
-                transcript TEXT,
-                audio_file_path TEXT,
-                -- Scoring data
-                rubric_score INTEGER,
-                rubric_max_score INTEGER,
-                rubric_percentage REAL,
-                overall_score INTEGER,
-                -- Report data (JSON)
-                report_data TEXT,
-                -- Criteria scores (JSON array)
-                criteria_scores TEXT,
-                -- Metadata
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        
+        CREATE TABLE IF NOT EXISTS call_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            deal_id TEXT UNIQUE,
+            client_name TEXT,
+            sales_rep TEXT,
+            call_date TIMESTAMP,
+            transcript TEXT,
+            audio_file_path TEXT,
+            -- Scoring data
+            rubric_score INTEGER,
+            rubric_max_score INTEGER,
+            rubric_percentage REAL,
+            overall_score INTEGER,
+            -- Report data (JSON)
+            report_data TEXT,
+            -- Criteria scores (JSON array)
+            criteria_scores TEXT,
+            -- Metadata
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
         # Index for faster queries
         cursor.execute('''
-            CREATE INDEX IF NOT EXISTS idx_call_records_sales_rep 
-            ON call_records(sales_rep)
-        ''')
-        
+        CREATE INDEX IF NOT EXISTS idx_call_records_sales_rep 
+        ON call_records(sales_rep)
+    ''')
+    
         cursor.execute('''
-            CREATE INDEX IF NOT EXISTS idx_call_records_call_date 
-            ON call_records(call_date)
-        ''')
-        
+        CREATE INDEX IF NOT EXISTS idx_call_records_call_date 
+        ON call_records(call_date)
+    ''')
+    
         conn.commit()
         logger.info(f"Database initialized at: {db_path}")
     except Exception as e:
@@ -1544,8 +1545,8 @@ async def final_report_audio(
         # Use transcript from form if provided, otherwise use transcribed text
         final_transcript = transcript.strip() if transcript and transcript.strip() else transcript_text
         
-        # If transcript provided by client, generate a richer text-informed report.
-        # Otherwise fallback to audio-only report.
+        # Always score transcript if we have meaningful content (from form or transcription)
+        unified_result = None
         if final_transcript and len(final_transcript) > 50:  # Has meaningful transcript
             cfg = get_default_config()
             grader = _make_grader()
@@ -1585,23 +1586,24 @@ async def final_report_audio(
                     continue
             retained.append({"start": float(seg.start), "end": float(seg.end), "speaker_id": seg.speaker_id})
 
+        # SER (Speech Emotion Recognition) using AWS SageMaker endpoints - COMMENTED OUT
         # Predict audio sentiment via SageMaker SER endpoint (replaces local HF model)
-        client_id = _choose_client_speaker_id(metrics, agent_id)
-        cfg = get_default_config()
-        # Full distribution for fusion
-        ser_dist = predict_emotion_distribution(audio_path)
-        if ser_dist:
-            top = ser_dist[0]
-            ser_label = str(top.get("label", "Neutral"))
-            ser_conf = float(top.get("score", 0.5))
-        else:
-            ser_label, ser_conf = ("Neutral", 0.5)
-        audio_sentiment = ser_label or "Neutral"
-        try:
-            logger.info(f"SER base sentiment (SageMaker): {audio_sentiment} (p={ser_conf})")
-            print("[debug] SER base (sagemaker):", {"label": ser_label, "confidence": ser_conf})
-        except Exception:
-            pass
+        # client_id = _choose_client_speaker_id(metrics, agent_id)
+        # cfg = get_default_config()
+        # # Full distribution for fusion
+        # ser_dist = predict_emotion_distribution(audio_path)
+        # if ser_dist:
+        #     top = ser_dist[0]
+        #     ser_label = str(top.get("label", "Neutral"))
+        #     ser_conf = float(top.get("score", 0.5))
+        # else:
+        #     ser_label, ser_conf = ("Neutral", 0.5)
+        # audio_sentiment = ser_label or "Neutral"
+        # try:
+        #     logger.info(f"SER base sentiment (SageMaker): {audio_sentiment} (p={ser_conf})")
+        #     print("[debug] SER base (sagemaker):", {"label": ser_label, "confidence": ser_conf})
+        # except Exception:
+        #     pass
 
         # Wav2Vec2-based features (small summary)
         audio_feats = _summarize_audio_features(audio_path)
@@ -1611,6 +1613,7 @@ async def final_report_audio(
         text_emotion_label = "Neutral"
         text_emotion_conf = 0.5
         try:
+            cfg = get_default_config()
             client_llm = _make_llm_client(cfg.provider, cfg.region, cfg.model_id, cfg.temperature, cfg.max_tokens)
             emo_raw = client_llm.generate(system="You are a precise conversation analyst.", user=_build_emotion_prompt(text_src))
             emo_json = try_load_json(emo_raw)
@@ -1619,124 +1622,129 @@ async def final_report_audio(
         except Exception:
             pass
 
+        # SER emotion fusion - COMMENTED OUT (was combining SageMaker SER with text analysis)
         # Enhanced emotion fusion: Combine SageMaker SER with text analysis
-        def _map_text_label(lab: str) -> str:
-            l = (lab or "").strip().lower()
-            mapping = {
-                "happy": "happy", "joy": "happy", "excited": "happy", "pleased": "happy",
-                "neutral": "neutral", "calm": "neutral", "content": "neutral",
-                "angry": "angry", "frustrated": "angry", "annoyed": "angry", "irritated": "angry",
-                "sad": "sad", "sadness": "sad", "disappointed": "sad", "upset": "sad",
-                "disgust": "disgust", "disgusted": "disgust",
-                "fear": "fearful", "fearful": "fearful", "anxious": "fearful", "worried": "fearful", "confused": "fearful",
-                "surprised": "surprised", "shock": "surprised", "amazed": "surprised",
-                "mixed": "neutral", "uncertain": "neutral"
-            }
-            return mapping.get(l, "neutral")
+        # def _map_text_label(lab: str) -> str:
+        #     l = (lab or "").strip().lower()
+        #     mapping = {
+        #         "happy": "happy", "joy": "happy", "excited": "happy", "pleased": "happy",
+        #         "neutral": "neutral", "calm": "neutral", "content": "neutral",
+        #         "angry": "angry", "frustrated": "angry", "annoyed": "angry", "irritated": "angry",
+        #         "sad": "sad", "sadness": "sad", "disappointed": "sad", "upset": "sad",
+        #         "disgust": "disgust", "disgusted": "disgust",
+        #         "fear": "fearful", "fearful": "fearful", "anxious": "fearful", "worried": "fearful", "confused": "fearful",
+        #         "surprised": "surprised", "shock": "surprised", "amazed": "surprised",
+        #         "mixed": "neutral", "uncertain": "neutral"
+        #     }
+        #     return mapping.get(l, "neutral")
 
-        # Build comprehensive audio probabilities from SageMaker SER
-        audio_probs: Dict[str, float] = {k: 0.0 for k in [
-            "angry", "fearful", "happy", "neutral", "surprised", "sad", "disgust"
-        ]}
-        for it in (ser_dist or []):
-            lab = str(it.get("label", "")).lower()
-            if lab in audio_probs:
-                try:
-                    audio_probs[lab] = float(it.get("score", 0.0))
-                except Exception:
-                    pass
+        # # Build comprehensive audio probabilities from SageMaker SER
+        # audio_probs: Dict[str, float] = {k: 0.0 for k in [
+        #     "angry", "fearful", "happy", "neutral", "surprised", "sad", "disgust"
+        # ]}
+        # for it in (ser_dist or []):
+        #     lab = str(it.get("label", "")).lower()
+        #     if lab in audio_probs:
+        #         try:
+        #             audio_probs[lab] = float(it.get("score", 0.0))
+        #         except Exception:
+        #             pass
 
-        # Enhanced text emotion distribution with confidence scaling
-        mapped_text = _map_text_label(text_emotion_label)
-        text_probs = {k: 0.0 for k in audio_probs.keys()}
-        
-        # Distribute text confidence more intelligently
-        primary_confidence = max(0.0, min(1.0, text_emotion_conf))
-        text_probs[mapped_text] = primary_confidence
-        
-        # Add some probability to related emotions based on confidence
-        if primary_confidence > 0.3:
-            related_emotions = {
-                "happy": ["neutral"],
-                "angry": ["fearful"],
-                "sad": ["neutral", "fearful"],
-                "fearful": ["neutral", "sad"],
-                "surprised": ["happy", "neutral"],
-                "neutral": [],
-                "disgust": ["angry"]
-            }
-            for related in related_emotions.get(mapped_text, []):
-                text_probs[related] = max(text_probs[related], primary_confidence * 0.3)
+        # # Enhanced text emotion distribution with confidence scaling
+        # mapped_text = _map_text_label(text_emotion_label)
+        # text_probs = {k: 0.0 for k in audio_probs.keys()}
+        # 
+        # # Distribute text confidence more intelligently
+        # primary_confidence = max(0.0, min(1.0, text_emotion_conf))
+        # text_probs[mapped_text] = primary_confidence
+        # 
+        # # Add some probability to related emotions based on confidence
+        # if primary_confidence > 0.3:
+        #     related_emotions = {
+        #         "happy": ["neutral"],
+        #         "angry": ["fearful"],
+        #         "sad": ["neutral", "fearful"],
+        #         "fearful": ["neutral", "sad"],
+        #         "surprised": ["happy", "neutral"],
+        #         "neutral": [],
+        #         "disgust": ["angry"]
+        #     }
+        #     for related in related_emotions.get(mapped_text, []):
+        #         text_probs[related] = max(text_probs[related], primary_confidence * 0.3)
 
-        # Dynamic weighting based on confidence and content quality
-        audio_confidence = max(0.3, min(0.9, float(ser_conf or 0.5)))
-        text_confidence = max(0.3, min(0.9, float(text_emotion_conf or 0.5)))
-        
-        # Boost audio weight if we have good audio data and text is uncertain
-        if audio_confidence > 0.7 and text_confidence < 0.6:
-            audio_weight = 0.8
-            text_weight = 0.2
-        # Boost text weight if audio is uncertain but text is confident
-        elif text_confidence > 0.7 and audio_confidence < 0.6:
-            audio_weight = 0.2
-            text_weight = 0.8
-        # Balanced approach for moderate confidences
-        else:
-            w_sum = audio_confidence + text_confidence
-            audio_weight = audio_confidence / w_sum if w_sum > 0 else 0.5
-            text_weight = text_confidence / w_sum if w_sum > 0 else 0.5
+        # # Dynamic weighting based on confidence and content quality
+        # audio_confidence = max(0.3, min(0.9, float(ser_conf or 0.5)))
+        # text_confidence = max(0.3, min(0.9, float(text_emotion_conf or 0.5)))
+        # 
+        # # Boost audio weight if we have good audio data and text is uncertain
+        # if audio_confidence > 0.7 and text_confidence < 0.6:
+        #     audio_weight = 0.8
+        #     text_weight = 0.2
+        # # Boost text weight if audio is uncertain but text is confident
+        # elif text_confidence > 0.7 and audio_confidence < 0.6:
+        #     audio_weight = 0.2
+        #     text_weight = 0.8
+        # # Balanced approach for moderate confidences
+        # else:
+        #     w_sum = audio_confidence + text_confidence
+        #     audio_weight = audio_confidence / w_sum if w_sum > 0 else 0.5
+        #     text_weight = text_confidence / w_sum if w_sum > 0 else 0.5
 
-        # Fuse probabilities with dynamic weights
-        fused = {
-            k: audio_weight * audio_probs.get(k, 0.0) + text_weight * text_probs.get(k, 0.0) 
-            for k in audio_probs.keys()
-        }
-        
-        # Find the dominant emotion
-        fused_label = max(fused.items(), key=lambda kv: kv[1])[0]
-        fused_conf = float(fused[fused_label])
-        
-        # Ensure minimum confidence threshold
-        fused_conf = max(fused_conf, 0.3)
+        # # Fuse probabilities with dynamic weights
+        # fused = {
+        #     k: audio_weight * audio_probs.get(k, 0.0) + text_weight * text_probs.get(k, 0.0) 
+        #     for k in audio_probs.keys()
+        # }
+        # 
+        # # Find the dominant emotion
+        # fused_label = max(fused.items(), key=lambda kv: kv[1])[0]
+        # fused_conf = float(fused[fused_label])
+        # 
+        # # Ensure minimum confidence threshold
+        # fused_conf = max(fused_conf, 0.3)
 
-        # Enhanced consolidation for more nuanced overall call emotion
-        def _consolidate_label(audio_top: str, text_raw: str, text_map: str, fused_lab: str) -> str:
-            a = (audio_top or "").lower()
-            t = (text_raw or "").lower()
-            tm = (text_map or "").lower()
-            
-            # Complex emotion combinations
-            if ("frustrat" in t or tm == "angry") and (a in ("fear", "fearful") or audio_probs.get("fearful", 0.0) >= 0.2):
-                return "Distressed"
-            elif ("confus" in t or "uncertain" in t) and (a == "neutral" or audio_probs.get("neutral", 0.0) >= 0.4):
-                return "Uncertain"
-            elif ("excit" in t or "pleased" in t) and (a == "happy" or audio_probs.get("happy", 0.0) >= 0.3):
-                return "Enthusiastic"
-            elif ("worried" in t or "anxious" in t) and (a in ("fearful", "neutral") or audio_probs.get("fearful", 0.0) >= 0.3):
-                return "Concerned"
-            elif ("disappoint" in t or "upset" in t) and (a in ("sad", "neutral") or audio_probs.get("sad", 0.0) >= 0.3):
-                return "Dissatisfied"
-            elif ("surpris" in t or "shock" in t) and (a == "surprised" or audio_probs.get("surprised", 0.0) >= 0.3):
-                return "Surprised"
-            
-            # Single emotion mapping with context
-            synonyms = {
-                "fearful": "Anxious" if ("worri" in t or "concern" in t) else "Apprehensive",
-                "angry": "Frustrated" if ("frustrat" in t) else "Irritated" if ("annoy" in t) else "Angry",
-                "sad": "Disappointed" if ("disappoint" in t) else "Concerned" if ("concern" in t) else "Saddened",
-                "disgust": "Displeased" if ("displeas" in t) else "Averse",
-                "surprised": "Pleasantly Surprised" if ("pleas" in t) else "Surprised",
-                "happy": "Pleased" if ("pleas" in t) else "Satisfied" if ("satisfi" in t) else "Happy",
-                "neutral": "Professional" if ("thank" in t or "appreciat" in t) else "Neutral",
-            }
-            return synonyms.get(fused_lab, fused_lab.title())
+        # # Enhanced consolidation for more nuanced overall call emotion
+        # def _consolidate_label(audio_top: str, text_raw: str, text_map: str, fused_lab: str) -> str:
+        #     a = (audio_top or "").lower()
+        #     t = (text_raw or "").lower()
+        #     tm = (text_map or "").lower()
+        #     
+        #     # Complex emotion combinations
+        #     if ("frustrat" in t or tm == "angry") and (a in ("fear", "fearful") or audio_probs.get("fearful", 0.0) >= 0.2):
+        #         return "Distressed"
+        #     elif ("confus" in t or "uncertain" in t) and (a == "neutral" or audio_probs.get("neutral", 0.0) >= 0.4):
+        #         return "Uncertain"
+        #     elif ("excit" in t or "pleased" in t) and (a == "happy" or audio_probs.get("happy", 0.0) >= 0.3):
+        #         return "Enthusiastic"
+        #     elif ("worried" in t or "anxious" in t) and (a in ("fearful", "neutral") or audio_probs.get("fearful", 0.0) >= 0.3):
+        #         return "Concerned"
+        #     elif ("disappoint" in t or "upset" in t) and (a in ("sad", "neutral") or audio_probs.get("sad", 0.0) >= 0.3):
+        #         return "Dissatisfied"
+        #     elif ("surpris" in t or "shock" in t) and (a == "surprised" or audio_probs.get("surprised", 0.0) >= 0.3):
+        #         return "Surprised"
+        #     
+        #     # Single emotion mapping with context
+        #     synonyms = {
+        #         "fearful": "Anxious" if ("worri" in t or "concern" in t) else "Apprehensive",
+        #         "angry": "Frustrated" if ("frustrat" in t) else "Irritated" if ("annoy" in t) else "Angry",
+        #         "sad": "Disappointed" if ("disappoint" in t) else "Concerned" if ("concern" in t) else "Saddened",
+        #         "disgust": "Displeased" if ("displeas" in t) else "Averse",
+        #         "surprised": "Pleasantly Surprised" if ("pleas" in t) else "Surprised",
+        #         "happy": "Pleased" if ("pleas" in t) else "Satisfied" if ("satisfi" in t) else "Happy",
+        #         "neutral": "Professional" if ("thank" in t or "appreciat" in t) else "Neutral",
+        #     }
+        #     return synonyms.get(fused_lab, fused_lab.title())
 
-        consolidated_label = _consolidate_label(audio_sentiment, text_emotion_label, mapped_text, fused_label)
+        # consolidated_label = _consolidate_label(audio_sentiment, text_emotion_label, mapped_text, fused_label)
 
-        # Generate detailed emotion explanation for audio+text reports
+        # Use text-based emotion only (SER disabled)
+        consolidated_label = text_emotion_label.title() if text_emotion_label else "Neutral"
+        client_id = _choose_client_speaker_id(metrics, agent_id)
+
+        # Generate detailed emotion explanation for text-only reports
         emotion_explanation = _generate_emotion_explanation(
-            consolidated_label, ser_conf, text_emotion_conf,
-            audio_sentiment, text_emotion_label, audio_weight, text_weight
+            consolidated_label, 0.0, text_emotion_conf,
+            "N/A", text_emotion_label, 0.0, 1.0
         )
 
         # Start with report payload (from cache or fresh)
@@ -1745,6 +1753,16 @@ async def final_report_audio(
             "call_emotion": consolidated_label,
             "emotion_explanation": emotion_explanation,
         })
+        
+        # Add scoring data if unified_result exists (transcript was scored)
+        if unified_result:
+            payload.update({
+                "rubric_result": unified_result.get("rubric_result", {}),
+                "criteria_scores": unified_result.get("criteria_scores", []),
+                "rubric_percentage": unified_result.get("rubric_percentage", 0),
+                "overall_score": unified_result.get("overall_score", 0),
+            })
+        
         payload.update({
             "audio_analysis": {
                 "audio_metrics": metrics,
@@ -1753,16 +1771,18 @@ async def final_report_audio(
                 "poor_segments": poor_segments,
                 "retained_segments": retained,
                 "audio_sentiment": consolidated_label,
-                "ser_prediction": {
-                    "label": consolidated_label,
-                    "confidence": fused_conf,
-                    "model": "sagemaker-ser",
-                    "raw_fused_label": fused_label.title(),
-                    "audio_top": {"label": audio_sentiment.title(), "confidence": ser_conf},
-                    "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf, "mapped": mapped_text},
-                    "weights": {"audio": audio_weight, "text": text_weight},
-                    "distribution": ser_dist,
-                },
+                # SER prediction - COMMENTED OUT (was using AWS SageMaker endpoints)
+                # "ser_prediction": {
+                #     "label": consolidated_label,
+                #     "confidence": fused_conf,
+                #     "model": "sagemaker-ser",
+                #     "raw_fused_label": fused_label.title(),
+                #     "audio_top": {"label": audio_sentiment.title(), "confidence": ser_conf},
+                #     "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf, "mapped": mapped_text},
+                #     "weights": {"audio": audio_weight, "text": text_weight},
+                #     "distribution": ser_dist,
+                # },
+                "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf},
                 "audio_features": audio_feats,
             }
         })
@@ -1991,19 +2011,34 @@ async def get_dashboard_stats():
 
 @app.get("/dashboard/performance")
 async def get_dashboard_performance():
-    """Get monthly performance data for chart"""
+    """Get monthly performance data for chart - average scores of all calls in each month"""
     conn = sqlite3.connect(get_db_path())
     cursor = conn.cursor()
     
     try:
-        # Get last 5 months of data
+        # Get last 5 months of data - calculate average scores of all calls in each month
+        # Use rubric_percentage if available, otherwise calculate from rubric_score/rubric_max_score
         cursor.execute('''
             SELECT 
                 strftime('%Y-%m', call_date) as month,
-                AVG(rubric_percentage) as avg_score
+                AVG(
+                    CASE 
+                        WHEN rubric_percentage IS NOT NULL AND rubric_percentage > 0 
+                        THEN rubric_percentage
+                        WHEN rubric_score IS NOT NULL AND rubric_max_score IS NOT NULL AND rubric_max_score > 0
+                        THEN (CAST(rubric_score AS REAL) / CAST(rubric_max_score AS REAL)) * 100
+                        ELSE NULL
+                    END
+                ) as avg_score,
+                COUNT(*) as call_count
             FROM call_records
             WHERE call_date IS NOT NULL
+                AND (
+                    (rubric_percentage IS NOT NULL AND rubric_percentage > 0)
+                    OR (rubric_score IS NOT NULL AND rubric_max_score IS NOT NULL AND rubric_max_score > 0)
+                )
             GROUP BY strftime('%Y-%m', call_date)
+            HAVING call_count > 0
             ORDER BY month DESC
             LIMIT 5
         ''')
@@ -2016,6 +2051,9 @@ async def get_dashboard_performance():
         
         for row in reversed(rows):
             month_str = row[0]  # YYYY-MM format
+            avg_score = row[1] if row[1] is not None else 0
+            call_count = row[2] if len(row) > 2 else 0
+            
             try:
                 year, month = month_str.split('-')
                 month_idx = int(month) - 1
@@ -2024,7 +2062,7 @@ async def get_dashboard_performance():
                 month_name = month_str
             data.append({
                 "month": month_name,
-                "score": round(row[1] or 0, 1)
+                "score": round(avg_score, 1)
             })
         
         # If we have less than 5 months, pad with zeros or use default months
