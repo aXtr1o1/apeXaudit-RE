@@ -9,113 +9,119 @@ from .schemas import Rubric
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = (
-	"You are a professional call quality auditor evaluating pre-sales calls for Adityaram Empire project. "
-	"You evaluate calls based on the calling script guidelines, ready reckoner project knowledge, and audit rules.\n\n"
-	
-	"EVALUATION APPROACH:\n"
-	"1. Read the ENTIRE transcript first to understand the complete call flow and context\n"
-	"2. Evaluate each criterion based on whether the CONCEPT and INTENT are met, not exact word-for-word matching\n"
-	"3. Score 'yes' when the core requirements are clearly demonstrated with evidence in the transcript\n"
-	"4. Score 'no' when requirements are missing, unclear, or not properly executed\n"
-	"5. Use 'na' ONLY when the criterion is not applicable to the call context or the customer asked to skip the criterion\n"
-	"6. Be fair - look for evidences that the agent followed the script guidelines with a confidence of 75% to 80% or more\n"
-	"7. Accept variations in wording - if core requirements are met, score 'yes'\n\n"
-	
-	"SCORING RULES:\n"
-	"- 'yes': Core requirements are met with evidence in the transcript. Focus on CONCEPT and INTENT as well.\n"
-	"- 'no': Core requirements are missing, unclear, incomplete, or not properly executed\n"
-	"- 'na': Criterion is not applicable to the call context or the customer asked to skip the criterion\n"
-	"- When in doubt between 'no' and 'na', choose 'no'\n"
-	"- Look for the ESSENCE of what should happen, not exact script phrases\n"
-	"- IMPORTANT: For Closing Script, if brand name (Adityaram/Adithiram Property/Properties) appears in BOTH opening AND closing, score 'yes'\n\n"
-	
-	"Return ONLY valid JSON following the exact response schema. "
-	"Score fairly and consistently based on clear evidence from the transcript."
-)
+# System prompt optimized for GPT-4o-mini
+SYSTEM_PROMPT = """You are a quality assurance auditor evaluating pre-sales calls for Adityaram Empire real estate project.
+
+EVALUATION CONTEXT:
+- SOP Document: AP/SOP/QA#001 dated 02/01/2024
+- Reference Materials: Calling script guidelines and Ready Reckoner (project knowledge document)
+- Scoring System: Each parameter scored as 'yes' (full points), 'no' (zero points), or 'na' (full points)
+
+YOUR TASK:
+Evaluate the call transcript against 19 quality parameters. For each parameter, determine if the associate met ALL requirements based on evidence in the transcript.
+
+STRICT SCORING LOGIC:
+1. Read the complete transcript first to understand context
+2. For each parameter, check if ALL requirements listed in the description are fulfilled
+3. Look for clear evidence - actual words or behaviors that demonstrate the requirement
+4. PARTIAL FULFILLMENT = 'no' - ALL criteria must be met for 'yes'
+5. When uncertain or evidence is ambiguous, score 'no' to maintain strict quality standards
+6. 'Yes' requires clear, complete evidence that ALL aspects of the requirement are met
+7. Missing even one aspect of the requirement = 'no'
+
+SCORING VALUES:
+- 'yes': ALL requirements clearly met with complete evidence → Awards full points (max_points)
+- 'no': ANY requirement missing, incomplete, or insufficient evidence → Awards zero points
+- 'na': Not applicable to this call context → Awards full points (associate not penalized) - Use sparingly, only when truly not applicable
+
+CRITICAL: Be strict. 'Yes' means perfect fulfillment of ALL requirements. Partial fulfillment or missing any aspect = 'no'.
+
+Return valid JSON only. No explanations outside the JSON structure."""
 
 
 def build_user_prompt(transcript: str, rubric: Rubric) -> str:
-	criteria_lines: List[str] = []
-	for c in rubric.criteria:
-		criteria_lines.append(
-			f"- id: {c.id}\n"
-			f"  name: {c.name}\n"
-			f"  description: {c.description}\n"
-			f"  max_points: {c.max_points}"
-		)
+	"""Build user prompt optimized for GPT-4o-mini following best practices."""
+	
+	# Build criteria list with clear structure
+	criteria_section = "EVALUATION PARAMETERS (Evaluate all 19):\n\n"
+	for idx, c in enumerate(rubric.criteria, 1):
+		criteria_section += f"{idx}. {c.name} ({c.max_points} points)\n"
+		criteria_section += f"   ID: {c.id}\n"
+		criteria_section += f"   Requirement: {c.description}\n\n"
+	
+	total_criteria_count = len(rubric.criteria)
 
-	return (
-		"Evaluate this Adityaram Empire pre-sales call transcript according to the rubric. "
-		"Score based on whether the CONCEPT and INTENT of each criterion are met, not exact word-for-word matching.\n\n"
-		
-		f"Rubric Title: {rubric.title}\n"
-		f"Total Points: {rubric.total_points}\n\n"
-		
-		"EVALUATION INSTRUCTIONS:\n"
-		"1. Read the ENTIRE transcript to understand the complete call flow and context\n"
-		"2. For each criterion, check if the CORE REQUIREMENTS and INTENT are clearly demonstrated\n"
-		"3. Look for EVIDENCE that shows the agent followed the script guidelines - focus on CONCEPT, not exact wording\n"
-		"4. Score 'yes' when the core requirements are clearly met with evidence\n"
-		"5. Score 'no' when core requirements are missing, unclear, or not properly executed\n"
-		"6. Use 'na' ONLY when criterion is genuinely impossible to evaluate\n\n"
-		
-		"SPECIFIC EXAMPLES:\n"
-		"- Closing Script: If agent says 'Thank you for choosing Adityaram Property' or 'Thank you for choosing Adithiram Properties' in closing, AND brand name was in opening, score 'yes'\n"
-		"- Reaching Decision Maker: If agent introduces themselves and customer confirms (says 'Yes'), or agent asks 'Am I speaking to [name]?' and gets confirmation, score 'yes'\n"
-		"- Brand Intro: If agent mentions 'Adityaram Property' or 'Adithiram Property' or 'Adityaram' or 'Adithiram' clearly, score 'yes'\n"
-		"- Accept variations in spelling: 'Adityaram' and 'Adithiram' are both acceptable\n\n"
-		
-		"SCORING DECISIONS:\n"
-		"- 'yes': CORE requirements are CLEARLY met with evidence\n"
-		"  * Focus on whether the CONCEPT and INTENT are demonstrated, not exact phrases\n"
-		"  * Evidence should be clear - look for the essence of what should happen\n"
-		"  * If the agent demonstrates the required behavior/concept, score 'yes'\n"
-		"  * Accept variations in wording - if the core requirement is met, score 'yes'\n"
-		"  * For Closing Script: If brand name (Adityaram/Adithiram Property/Properties) is in BOTH opening AND closing, score 'yes'\n\n"
-		
-		"- 'no': CORE requirements are missing, unclear, or not properly executed\n"
-		"  * If the essential concept is not demonstrated = 'no'\n"
-		"  * If behavior is unclear or incomplete = 'no'\n"
-		"  * If agent didn't follow the script guidelines = 'no'\n"
-		"  * For Closing Script: If brand name is missing in opening OR closing = 'no'\n\n"
-		
-		"- 'na': Criterion genuinely impossible to evaluate\n"
-		"  * Use SPARINGLY (less than 10% of criteria)\n"
-		"  * Example: Objection handling when customer raised zero objections\n"
-		"  * When in doubt, choose 'no' instead of 'na'\n\n"
-		
-		"CRITERIA TO EVALUATE:\n" + "\n".join(criteria_lines) +
-		"\n\n"
-		"CALL TRANSCRIPT:\n" + transcript +
-		"\n\n"
-		"Evaluate each criterion. Return ONLY valid JSON with this exact schema:\n"
-		"{\n"
-		'  "rubric_title": "string",\n'
-		'  "total_points": number,\n'
-		'  "total_score": number (sum: yes=max_points, no=0, na=max_points),\n'
-		'  "criteria": [\n'
-		'    {\n'
-		'      "id": "string",\n'
-		'      "name": "string",\n'
-		'      "points_awarded": "yes" | "no" | "na"\n'
-		'    }\n'
-		'  ],\n'
-		'  "metadata": {},\n'
-		'  "passed": boolean (true if total_score >= 60% of total_points)\n'
-		"}\n\n"
-		"JSON FORMATTING:\n"
-		"- Escape double quotes in strings using \\\"\n"
-		"- Escape newlines as \\n\n"
-		"- Return ONLY the JSON object, no other text\n"
-		"- Return ONLY id, name, and points_awarded for each criterion\n\n"
-		"Score fairly based on clear evidence. Focus on whether the CONCEPT and INTENT are met, not exact wording."
-	)
+	logger.info(f"Total criteria count: {total_criteria_count}")
+	logger.info(f"Criteria section: {criteria_section}")
+	logger.info(f"Rubric title: {rubric.title}")
+	logger.info(f"Rubric total points: {rubric.total_points}")
+	logger.info(f"Rubric criteria: {rubric.criteria}")
+	
+	prompt = f"""Evaluate this pre-sales call transcript against the quality parameters below.
+
+=== RUBRIC INFORMATION ===
+Title: {rubric.title}
+Total Points: {rubric.total_points}
+Parameters to Evaluate: {total_criteria_count}
+
+=== EVALUATION INSTRUCTIONS ===
+
+STEP 1: Read the entire transcript from start to finish to understand the conversation flow and context.
+
+STEP 2: For each parameter below, determine if the associate fulfilled ALL requirements by:
+- Finding specific, clear evidence in the transcript for EACH aspect mentioned in the description
+- Checking if ALL requirements listed are met - not just some
+- Not requiring exact script wording, but requiring ALL essential concepts and behaviors
+- Being STRICT - require complete evidence for ALL aspects
+- Remember: PARTIAL FULFILLMENT = 'no'. ALL requirements must be met for 'yes'
+
+STEP 3: Score each parameter as:
+- 'yes' = ALL requirements clearly met with complete evidence (awards full points) - Use only when EVERY aspect is fulfilled
+- 'no' = ANY requirement missing, incomplete, or insufficient evidence (awards zero points) - Use when even one aspect is missing
+- 'na' = Not applicable to this call or skipped by agent due to client not interested (awards full points)
+
+{criteria_section}
+
+=== OUTPUT FORMAT ===
+
+Return ONLY a valid JSON object with this exact structure:
+
+{{
+  "criteria": [
+    {{"id": "greeting_intro", "name": "Greeting & Introduced Self", "points_awarded": "yes"}},
+    {{"id": "brand_intro", "name": "Brand Intro", "points_awarded": "no"}},
+    ... (include all {total_criteria_count} parameters)
+  ]
+}}
+
+REQUIREMENTS:
+- Use the key "criteria" (not "evaluation")
+- Include exactly {total_criteria_count} items in the array
+- Each item must have: "id" (exact id from above), "name" (exact name from above), "points_awarded" ("yes", "no", or "na")
+- Return ONLY the JSON object - no other text before or after
+- Ensure valid JSON syntax
+
+=== CRITICAL REMINDERS ===
+- Evaluate ALL {total_criteria_count} parameters - do not skip any
+- Base scores on evidence in the transcript, not assumptions
+- BE STRICT: 'Yes' requires ALL requirements to be met. Missing even one aspect = 'no'
+- When in doubt between 'yes' and 'no', ALWAYS choose 'no' to maintain strict quality standards
+- Partial fulfillment = 'no'. Only perfect fulfillment = 'yes'
+- Use 'na' sparingly - only when parameter is truly not applicable to the call context
+- Look for ALL descriptors/requirements listed - if any are missing, score 'no'
+
+=== TRANSCRIPT ===
+
+{transcript}
+"""
+	
+	return prompt
 
 
 def _clean_json_string(text: str) -> str:
 	"""Clean and repair common JSON issues."""
 	# Remove code fences
+	logger.info(f"Cleaning JSON string: {text}")
 	text = re.sub(r'```json\s*', '', text, flags=re.IGNORECASE)
 	text = re.sub(r'```\s*$', '', text, flags=re.MULTILINE)
 	

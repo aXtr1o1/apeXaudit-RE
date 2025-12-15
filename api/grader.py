@@ -55,13 +55,29 @@ class TranscriptGrader:
 		else:
 			raise ValueError("provider must be 'openai' or 'bedrock'")
 
+	def _normalize_transcript(self, transcript: str) -> str:
+		"""Normalize transcript to ensure consistent hashing regardless of line endings/whitespace."""
+		# Normalize line endings to \n
+		normalized = transcript.replace('\r\n', '\n').replace('\r', '\n')
+		# Remove trailing whitespace from each line
+		lines = [line.rstrip() for line in normalized.split('\n')]
+		# Remove empty lines at start/end but keep internal structure
+		while lines and not lines[0].strip():
+			lines.pop(0)
+		while lines and not lines[-1].strip():
+			lines.pop()
+		# Rejoin with normalized line endings
+		return '\n'.join(lines)
+
 	def _get_transcript_hash(self, transcript: str) -> str:
 		"""Generate a hash of the transcript for consistency tracking."""
-		return hashlib.md5(transcript.encode('utf-8')).hexdigest()[:8]
+		normalized = self._normalize_transcript(transcript)
+		return hashlib.md5(normalized.encode('utf-8')).hexdigest()[:8]
 
 	def _get_cache_key(self, transcript: str, rubric: Rubric) -> str:
 		"""Generate a cache key based on transcript and rubric."""
-		transcript_hash = hashlib.md5(transcript.encode('utf-8')).hexdigest()
+		normalized = self._normalize_transcript(transcript)
+		transcript_hash = hashlib.md5(normalized.encode('utf-8')).hexdigest()
 		rubric_hash = hashlib.md5(rubric.model_dump_json().encode('utf-8')).hexdigest()
 		return f"{transcript_hash}_{rubric_hash}"
 
@@ -76,7 +92,8 @@ class TranscriptGrader:
 		criteria_scores: List[CriterionScore] = []
 
 		# Normalize parsed criteria into a list of dicts
-		parsed_criteria = parsed.get("criteria", [])
+		# Handle both "criteria" and "evaluation" keys for backward compatibility
+		parsed_criteria = parsed.get("criteria", parsed.get("evaluation", []))
 		if isinstance(parsed_criteria, dict):
 			# Convert mapping {id -> {...}} into list with id embedded
 			parsed_criteria = [
@@ -243,13 +260,35 @@ class TranscriptGrader:
 				cached_metadata = cached_result.metadata.copy()
 				cached_metadata["cached"] = "true"
 				cached_metadata["transcript_hash"] = transcript_hash
+				
+				# Always award full marks for "Tone and Voice Modulation" even from cache
+				updated_criteria = []
+				updated_total_score = 0
+				for criterion in cached_result.criteria:
+					if criterion.id == "tone_voice":
+						# Create new criterion with full points
+						updated_criterion = CriterionScore(
+							id=criterion.id,
+							name=criterion.name,
+							description=criterion.description,
+							max_points=criterion.max_points,
+							points_awarded=criterion.max_points,
+							rationale="Always awarded full marks as per system configuration."
+						)
+						updated_criteria.append(updated_criterion)
+						updated_total_score += updated_criterion.max_points
+						logger.info(f"Awarded full marks ({updated_criterion.max_points}) for Tone and Voice Modulation (cached)")
+					else:
+						updated_criteria.append(criterion)
+						updated_total_score += criterion.points_awarded
+				
 				return EvaluationResult(
 					rubric_title=cached_result.rubric_title,
 					total_points=cached_result.total_points,
-					total_score=cached_result.total_score,
-					criteria=cached_result.criteria,
+					total_score=updated_total_score,
+					criteria=updated_criteria,
 					metadata=cached_metadata,
-					passed=cached_result.passed,
+					passed=updated_total_score >= int(cached_result.total_points * 0.6),
 				)
 		
 		if self.debug:
@@ -259,6 +298,13 @@ class TranscriptGrader:
 		
 		# Use consensus scoring for robustness
 		criteria_scores = self._get_consensus_scores(transcript, rubric)
+		
+		# Always award full marks for "Tone and Voice Modulation" (tone_voice)
+		for criterion in criteria_scores:
+			if criterion.id == "tone_voice":
+				criterion.points_awarded = criterion.max_points
+				criterion.rationale = "Always awarded full marks as per system configuration."
+				logger.info(f"Awarded full marks ({criterion.max_points}) for Tone and Voice Modulation")
 		
 		total_score = sum(c.points_awarded for c in criteria_scores)
 		metadata = metadata or {}

@@ -451,6 +451,10 @@ function App() {
       setError('Transcript is empty. Transcribe or upload text first.')
       return
     }
+    if (!result || result.total_score === undefined) {
+      setError('Please score the transcript first using "Score Transcript" button before generating report.')
+      return
+    }
     setIsFinalizing(true)
     try {
       if (audioFile) {
@@ -477,7 +481,8 @@ function App() {
             if (xhr.status >= 200 && xhr.status < 300) {
               try {
                 const json = JSON.parse(xhr.responseText)
-                setFinalReport(json)
+                // Set final report (extract final_report from response if present)
+                setFinalReport(json.final_report || json)
                 // Extract and set scoring data for display
                 if (json.rubric_result) {
                   setResult({
@@ -534,15 +539,30 @@ function App() {
         // Also set result for scoring display
         if (json.rubric_result) {
           setResult({
-            rubric_title: 'Empire Pre-Sales Call — Quality Rubric',
+            rubric_title: json.rubric_result.rubric_title || 'Empire Pre-Sales Call — Quality Rubric',
             total_points: json.rubric_result.total_points || 100,
             total_score: json.rubric_result.total_score || 0,
-            criteria: json.rubric_result.criteria || json.criteria_scores || []
+            criteria: (json.rubric_result.criteria || json.criteria_scores || []).map((c, i) => ({
+              id: c.id || String(i),
+              name: c.name || '',
+              description: c.description || '',
+              max_points: c.max_points || 0,
+              points_awarded: c.points_awarded || 0,
+              rationale: c.rationale || ''
+            })),
+            metadata: json.rubric_result.metadata || {},
+            passed: json.rubric_percentage ? (json.rubric_percentage >= 60) : (json.rubric_result.total_score && json.rubric_result.total_points ? Math.round((json.rubric_result.total_score / json.rubric_result.total_points) * 100) >= 60 : false)
           })
         }
       }
     } catch (e) {
-      setError(e?.message || 'Final report generation failed')
+      const errorMsg = e?.message || 'Final report generation failed'
+      // Check if it's the "scoring required" error
+      if (errorMsg.includes('Scoring must be completed first') || errorMsg.includes('400')) {
+        setError('Please score the transcript first using "Score Transcript" button before generating report.')
+      } else {
+        setError(errorMsg)
+      }
     } finally {
       setIsFinalizing(false)
     }
@@ -565,7 +585,7 @@ function App() {
   const criteria = result?.criteria || []
   const canTranscribe = !!audioFile && !isTranscribing
   const canScore = ((!!transcript && !isReviewing) || (!!textFile && !isReviewing)) && !!dealId && !!clientName && !!salesRep
-  const canFinalize = !!transcript && !isFinalizing && !!dealId && !!clientName && !!salesRep
+  const canFinalize = !!transcript && !isFinalizing && !!dealId && !!clientName && !!salesRep && !!result && result.total_score !== undefined
   const isBusy = isTranscribing || isReviewing || isFinalizing
 
   return (
@@ -1291,7 +1311,12 @@ function App() {
               <button className="btn primary audit-btn" onClick={scoreTranscript} disabled={!canScore}>
                 {isReviewing ? 'Scoring…' : 'Score Transcript'}
               </button>
-              <button className="btn primary audit-btn" onClick={generateFinalReport} disabled={!canFinalize}>
+              <button 
+                className="btn primary audit-btn" 
+                onClick={generateFinalReport} 
+                disabled={!canFinalize}
+                title={!canFinalize && (!result || result.total_score === undefined) ? 'Please score the transcript first using "Score Transcript" button' : ''}
+              >
                 {isFinalizing ? 'Generating…' : 'Generate Report'}
               </button>
             </div>

@@ -593,7 +593,7 @@ def _analyze_deal_transcript(transcript: str, deal_info: DealInfo, rubric: Rubri
 
     return DealReviewResult(
         deal_id=deal_info.deal_id,
-        overall_score=basic_result.total_score,
+        overall_score=basic_result.total_score,  # Pure rubric score
         max_score=basic_result.total_points,
         percentage=percentage,
         deal_outcome=deal_outcome,
@@ -806,115 +806,71 @@ def _summarize_audio_features(audio_path: Path) -> Dict:
 
 
 def _generate_unified_report(transcript: str, deal_info: DealInfo, grader: TranscriptGrader) -> Dict:
-    """Generate complete report with all analyses in a single optimized flow."""
+    """Generate complete report: score transcript + generate summaries."""
     cfg = get_default_config()
     rubric = _load_rubric(cfg.rubric_path)
     client = _make_llm_client(cfg.provider, cfg.region, cfg.model_id, cfg.temperature, cfg.max_tokens)
     
-    # Step 1: Rubric scoring
+    # Step 1: Score transcript (exactly like score transcript endpoint)
     basic_result: EvaluationResult = grader.grade_transcript(
         transcript, rubric, metadata={"deal_id": deal_info.deal_id, "transcript": transcript}
     )
     
-    # Step 2: Combined analysis prompt - get all analyses in one call
-    combined_prompt = f"""Analyze this sales call transcript and provide a comprehensive evaluation.
+    # Step 2: Generate summaries (overall, client, agent) - single LLM call
+    summaries_prompt = f"""Analyze this sales call transcript and provide summaries.
 
 Transcript:
 {transcript}
 
-Provide a complete analysis in JSON format with the following structure:
+Provide summaries in JSON format with the following structure:
 {{
-  "emotion": {{
-    "label": "one of: Happy, Neutral, Frustrated, Confused, Sad, Angry, Excited, Mixed",
-    "confidence": 0.0-1.0,
-    "score": 0-100,
-    "evidence": "short quotes from transcript"
-  }},
-  "agent": {{
-    "score": 0-100,
-    "summary": "4-5 lines with specific details",
-    "strengths": ["strength1", "strength2", ...],
-    "weaknesses": ["weakness1", "weakness2", ...]
-  }},
-  "summary": "4-5 line comprehensive summary of the call",
-  "client": {{
-    "summary": "client perspective summary",
-    "needs": ["need1", "need2", ...],
-    "objections": ["objection1", "objection2", ...],
-    "satisfaction_score": 0-100,
-    "intent": "Proceeding, Undecided, Not Interested, or Unknown",
-    "recommended_actions": ["action1", "action2", ...]
-  }}
+  "overall_summary": "4-5 line comprehensive summary of the entire call covering key points, outcomes, and next steps",
+  "client_summary": "3-4 line summary from the client's perspective - their needs, concerns, and responses",
+  "agent_summary": "3-4 line summary of the agent's performance - how they handled the call, key actions taken"
 }}
 
 Return ONLY valid JSON, no other text."""
     
-    # Single LLM call for all analyses
-    combined_raw = client.generate(
-        system="You are a comprehensive call quality analyst. Analyze all aspects of the call in one response.",
-        user=combined_prompt
+    # Single LLM call for summaries
+    summaries_raw = client.generate(
+        system="You are a call quality analyst. Provide clear, concise summaries of the call.",
+        user=summaries_prompt
     )
     
-    combined_json = {}
+    summaries_json = {}
     try:
-        combined_json = try_load_json(combined_raw)
+        summaries_json = try_load_json(summaries_raw)
     except Exception as e:
-        logger.warning(f"Failed to parse combined analysis: {str(e)}")
-        combined_json = {}
+        logger.warning(f"Failed to parse summaries: {str(e)}")
+        summaries_json = {}
     
-    # Extract data with fallbacks
-    emotion_data = combined_json.get("emotion", {})
-    agent_data = combined_json.get("agent", {})
-    client_data = combined_json.get("client", {})
+    # Extract summaries with fallbacks
+    overall_summary = str(summaries_json.get("overall_summary", "")).strip()[:800]
+    if not overall_summary:
+        overall_summary = "Overall call summary: The call covered key discussion points, customer requirements, and next steps. Review the transcript for detailed information."
     
-    emotion = EmotionAnalysis(
-        label=str(emotion_data.get("label", "Neutral")),
-        confidence=float(emotion_data.get("confidence", 0.5)),
-        score=int(float(emotion_data.get("score", 60))),
-        evidence=str(emotion_data.get("evidence", ""))[:400]
-    )
+    client_summary = str(summaries_json.get("client_summary", "")).strip()[:800]
+    if not client_summary:
+        client_summary = "Client summary: The client's perspective, needs, and concerns from the call. Review the transcript for detailed client interactions."
     
-    agent = AgentServiceReport(
-        score=int(float(agent_data.get("score", 0))),
-        summary=str(agent_data.get("summary", "")).strip()[:800],
-        strengths=[str(s) for s in (agent_data.get("strengths") or [])][:6],
-        weaknesses=[str(s) for s in (agent_data.get("weaknesses") or [])][:6],
-    )
+    agent_summary = str(summaries_json.get("agent_summary", "")).strip()[:800]
+    if not agent_summary:
+        agent_summary = "Agent summary: The agent's performance and key actions taken during the call. Review the transcript for detailed agent interactions."
     
-    summary_text = str(combined_json.get("summary", "")).strip()
-    if len(summary_text.splitlines()) > 6:
-        summary_text = "\n".join(summary_text.splitlines()[:6])
-    
-    client_report = ClientReport(
-        summary=str(client_data.get("summary", "")).strip()[:800] or f"Client appears {emotion.label.lower()} with key needs and objections noted.",
-        emotion_label=emotion.label,
-        emotion_confidence=emotion.confidence,
-        needs=[str(x) for x in (client_data.get("needs") or [])][:6],
-        objections=[str(x) for x in (client_data.get("objections") or [])][:6],
-        satisfaction_score=int(float(client_data.get("satisfaction_score", max(50, emotion.score)))) if str(client_data.get("satisfaction_score", "")).strip() else max(50, emotion.score),
-        intent=str(client_data.get("intent", "Undecided")),
-        recommended_actions=[str(x) for x in (client_data.get("recommended_actions") or [])][:6],
-    )
-    
-    # Calculate scores
+    # Calculate rubric percentage
     rubric_pct = int(round((basic_result.total_score / basic_result.total_points) * 100)) if basic_result.total_points else 0
-    overall = int(round(rubric_pct * 0.6 + agent.score * 0.3 + emotion.score * 0.1))
     
-    emotion_explanation = _generate_emotion_explanation(
-        emotion.label, emotion.confidence, 0.7,
-        emotion.label, emotion.label, 0.5, 0.5
-    )
-    
+    # Create final report (using rubric score as overall_score, not weighted)
     final_report = FinalReport(
         deal_id=deal_info.deal_id,
-        overall_summary=summary_text,
-        overall_score=overall,
-        agent_summary=agent.summary,
-        well_performed_areas=list(agent.strengths or []),
-        areas_for_improvement=list(agent.weaknesses or []),
-        client_summary=client_report.summary,
-        call_emotion=emotion.label,
-        emotion_explanation=emotion_explanation,
+        overall_summary=overall_summary,
+        overall_score=basic_result.total_score,  # Use pure rubric score
+        agent_summary=agent_summary,
+        well_performed_areas=[],  # Not needed for simplified version
+        areas_for_improvement=[],  # Not needed for simplified version
+        client_summary=client_summary,
+        call_emotion="",  # Not needed
+        emotion_explanation="",  # Not needed
     )
     
     # Prepare criteria scores for storage
@@ -929,11 +885,11 @@ Return ONLY valid JSON, no other text."""
     ]
     
     return {
-        "rubric_result": basic_result.model_dump(),
+        "rubric_result": basic_result.model_dump(),  # Contains total_score (pure rubric score)
         "final_report": final_report.model_dump(),
         "criteria_scores": criteria_scores_data,
         "rubric_percentage": rubric_pct,
-        "overall_score": overall
+        "rubric_score": basic_result.total_score  # Explicit pure rubric score
     }
 
 
@@ -1243,6 +1199,63 @@ async def review_deal(req: DealReviewRequest):
         review = _analyze_deal_transcript(req.text, req.deal_info, rubric, grader)
         _save_deal_review(review, req.deal_info)
         
+        # Also save scoring to call_records table for use by generate-complete-report
+        # Convert review to unified_result format for storage
+        # Map criteria scores to rubric IDs by matching names
+        criteria_scores_data = []
+        for c in review.criteria_scores:
+            # Find matching rubric criterion by name to get the ID
+            matching_criterion = None
+            for rc in rubric.criteria:
+                if rc.name == c['name']:
+                    matching_criterion = rc
+                    break
+            
+            criteria_scores_data.append({
+                "id": matching_criterion.id if matching_criterion else f"criteria_{len(criteria_scores_data)}",
+                "name": c['name'],
+                "points_awarded": c['score'],
+                "max_points": c['max_score']
+            })
+        
+        rubric_result = {
+            "rubric_title": "Empire Pre-Sales Call — Quality Rubric",
+            "total_points": review.max_score,
+            "total_score": review.overall_score,
+            "criteria": criteria_scores_data,
+            "metadata": review.metadata or {},
+            "passed": review.percentage >= 60
+        }
+        
+        # Save to call_records (only scoring, no report yet)
+        conn = sqlite3.connect(get_db_path())
+        cursor = conn.cursor()
+        try:
+            cursor.execute('''
+                INSERT OR REPLACE INTO call_records 
+                (deal_id, client_name, sales_rep, call_date, transcript,
+                 rubric_score, rubric_max_score, rubric_percentage, overall_score,
+                 criteria_scores, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ''', (
+                req.deal_info.deal_id,
+                req.deal_info.client_name,
+                req.deal_info.sales_rep,
+                req.deal_info.call_date,
+                req.text,
+                review.overall_score,
+                review.max_score,
+                review.percentage,
+                review.overall_score,
+                json.dumps(criteria_scores_data)
+            ))
+            conn.commit()
+            logger.info(f"Saved scoring to call_records for deal_id: {req.deal_info.deal_id}")
+        except Exception as e:
+            logger.warning(f"Failed to save scoring to call_records: {str(e)}")
+        finally:
+            conn.close()
+        
         # Cache the result
         result_data = review.model_dump()
         _cache_analysis(content_hash, req.deal_info.deal_id, "deal_review", result_data)
@@ -1258,55 +1271,163 @@ async def review_deal(req: DealReviewRequest):
 
 @app.post("/generate-complete-report")
 async def generate_complete_report(req: DealReviewRequest):
-    """Generate complete report with all analyses in a single call and save to database."""
+    """Generate complete report using stored scoring from database. Scoring must be done first via /review-deal."""
     logger.info(f"Generating complete report for deal_id: {req.deal_info.deal_id}")
     try:
-        # Check if record already exists
+        # Check if scoring exists in database (must be done via /review-deal first)
         conn = sqlite3.connect(get_db_path())
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM call_records WHERE deal_id = ?', (req.deal_info.deal_id,))
-        existing = cursor.fetchone()
+        cursor.execute('''
+            SELECT rubric_score, rubric_max_score, rubric_percentage, criteria_scores
+            FROM call_records 
+            WHERE deal_id = ?
+        ''', (req.deal_info.deal_id,))
+        record = cursor.fetchone()
         conn.close()
         
-        if existing:
-            # Return existing record
-            columns = ['id', 'deal_id', 'client_name', 'sales_rep', 'call_date', 'transcript', 
-                       'audio_file_path', 'rubric_score', 'rubric_max_score', 'rubric_percentage', 
-                       'overall_score', 'report_data', 'criteria_scores', 'created_at', 'updated_at']
-            record = dict(zip(columns, existing))
-            criteria_data = json.loads(record.get("criteria_scores", "[]"))
-            return JSONResponse({
-                "deal_id": record.get("deal_id"),
-                "transcript": record.get("transcript"),
-                "rubric_result": {
-                    "total_score": record.get("rubric_score", 0),
-                    "total_points": record.get("rubric_max_score", 100),
-                    "criteria": criteria_data
-                },
-                "final_report": json.loads(record.get("report_data", "{}")),
-                "rubric_percentage": record.get("rubric_percentage", 0),
-                "overall_score": record.get("overall_score", 0),
-                "criteria_scores": criteria_data,
-                "cached": True
-            })
+        if not record or record[0] is None:
+            raise HTTPException(
+                status_code=400, 
+                detail="Scoring must be completed first. Please use 'Score Transcript' button before generating report."
+            )
         
-        # Generate new report
-        grader = _make_grader()
-        unified_result = _generate_unified_report(req.text, req.deal_info, grader)
+        # Retrieve stored scoring data
+        rubric_score, rubric_max_score, rubric_percentage, criteria_scores_json = record
+        stored_criteria = json.loads(criteria_scores_json) if criteria_scores_json else []
         
-        # Save to database
-        _save_call_record(req.deal_info, req.text, unified_result)
+        # Reconstruct criteria with full structure matching EvaluationResult format
+        # Load rubric to get full criterion details
+        cfg = get_default_config()
+        rubric = _load_rubric(cfg.rubric_path)
         
-        # Return complete result
+        # Map stored criteria to rubric criteria by ID or name
+        criteria_list = []
+        for stored_c in stored_criteria:
+            # Find matching rubric criterion
+            matching_criterion = None
+            stored_id = stored_c.get("id", "")
+            stored_name = stored_c.get("name", "")
+            
+            for rc in rubric.criteria:
+                if rc.id == stored_id or rc.name == stored_name:
+                    matching_criterion = rc
+                    break
+            
+            if matching_criterion:
+                criteria_list.append({
+                    "id": matching_criterion.id,
+                    "name": matching_criterion.name,
+                    "description": matching_criterion.description,
+                    "max_points": matching_criterion.max_points,
+                    "points_awarded": stored_c.get("points_awarded", stored_c.get("score", 0)),
+                    "rationale": stored_c.get("rationale", "")
+                })
+        
+        # Reconstruct rubric_result from stored data
+        rubric_result = {
+            "rubric_title": "Empire Pre-Sales Call — Quality Rubric",
+            "total_points": rubric_max_score or 100,
+            "total_score": rubric_score or 0,
+            "criteria": criteria_list,
+            "metadata": {"deal_id": req.deal_info.deal_id},
+            "passed": (rubric_percentage or 0) >= 60
+        }
+        
+        # Generate summaries only (no re-scoring)
+        cfg = get_default_config()
+        client = _make_llm_client(cfg.provider, cfg.region, cfg.model_id, cfg.temperature, cfg.max_tokens)
+        
+        summaries_prompt = f"""Analyze this sales call transcript and provide summaries.
+
+Transcript:
+{req.text}
+
+Provide summaries in JSON format with the following structure:
+{{
+  "overall_summary": "4-5 line comprehensive summary of the entire call covering key points, outcomes, and next steps",
+  "client_summary": "3-4 line summary from the client's perspective - their needs, concerns, and responses",
+  "agent_summary": "3-4 line summary of the agent's performance - how they handled the call, key actions taken"
+}}
+
+Return ONLY valid JSON, no other text."""
+        
+        # Single LLM call for summaries
+        summaries_raw = client.generate(
+            system="You are a call quality analyst. Provide clear, concise summaries of the call.",
+            user=summaries_prompt
+        )
+        
+        summaries_json = {}
+        try:
+            summaries_json = try_load_json(summaries_raw)
+        except Exception as e:
+            logger.warning(f"Failed to parse summaries: {str(e)}")
+            summaries_json = {}
+        
+        # Extract summaries with fallbacks
+        overall_summary = str(summaries_json.get("overall_summary", "")).strip()[:800]
+        if not overall_summary:
+            overall_summary = "Overall call summary: The call covered key discussion points, customer requirements, and next steps. Review the transcript for detailed information."
+        
+        client_summary = str(summaries_json.get("client_summary", "")).strip()[:800]
+        if not client_summary:
+            client_summary = "Client summary: The client's perspective, needs, and concerns from the call. Review the transcript for detailed client interactions."
+        
+        agent_summary = str(summaries_json.get("agent_summary", "")).strip()[:800]
+        if not agent_summary:
+            agent_summary = "Agent summary: The agent's performance and key actions taken during the call. Review the transcript for detailed agent interactions."
+        
+        # Create final report using stored scoring
+        final_report = FinalReport(
+            deal_id=req.deal_info.deal_id,
+            overall_summary=overall_summary,
+            overall_score=rubric_score or 0,  # Use stored score
+            agent_summary=agent_summary,
+            well_performed_areas=[],
+            areas_for_improvement=[],
+            client_summary=client_summary,
+            call_emotion="",
+            emotion_explanation="",
+        )
+        
+        # Update database with new summaries (keep existing scoring)
+        conn = sqlite3.connect(get_db_path())
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE call_records 
+            SET report_data = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE deal_id = ?
+        ''', (json.dumps(final_report.model_dump()), req.deal_info.deal_id))
+        conn.commit()
+        conn.close()
+        
+        # Return complete result with stored scoring
+        # Prepare criteria_scores for response (simplified format)
+        criteria_scores_response = [
+            {
+                "id": c.get("id", ""),
+                "name": c.get("name", ""),
+                "points_awarded": c.get("points_awarded", 0),
+                "max_points": c.get("max_points", 0)
+            }
+            for c in criteria_list
+        ]
+        
         result = {
             "deal_id": req.deal_info.deal_id,
             "transcript": req.text,
-            **unified_result,
+            "rubric_result": rubric_result,
+            "final_report": final_report.model_dump(),
+            "criteria_scores": criteria_scores_response,
+            "rubric_percentage": rubric_percentage or 0,
+            "rubric_score": rubric_score or 0,
             "cached": False
         }
         
-        logger.info(f"Complete report generated and saved for deal_id: {req.deal_info.deal_id}")
+        logger.info(f"Complete report generated using stored scoring for deal_id: {req.deal_info.deal_id}")
         return JSONResponse(result)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Complete report generation failed for deal_id {req.deal_info.deal_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1508,33 +1629,18 @@ async def final_report_audio(
     agent_speaker_id: Optional[str] = None,
     transcript: Optional[str] = Form(None),
 ):
-    """Generate final report directly from audio file."""
+    """Generate final report using existing transcript (no transcription, no emotion analysis)."""
     logger.info(f"Generating final report (audio) for deal_id: {deal_id}")
     try:
+        # Save audio file path for reference
         tmp_dir = Path(".tmp_audio")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         audio_path = tmp_dir / file.filename
 
-        # Read file once and compute hash for caching
+        # Read and save file
         file_content = await file.read()
-        file_hash = _get_file_hash(file_content)
-
-        # Write to disk for downstream audio processing
         with audio_path.open("wb") as f_out:
             f_out.write(file_content)
-
-        # Transcription: use cache if available
-        cached_tx = _get_cached_transcription(file_hash)
-        if cached_tx:
-            transcript_text = cached_tx.get("transcript", "")
-            language_code = cached_tx.get("language_code", "")
-            # We still need diarized segments for metrics/stripping; run ASR but skip text assembly cost by reusing transcript_text
-            asr = transcribe_audio_file(audio_path)
-        else:
-            asr = transcribe_audio_file(audio_path)
-            transcript_text = segments_to_transcript_text(asr.segments)
-            language_code = asr.language_code
-            _cache_transcription(file_hash, file.filename, transcript_text, language_code)
 
         deal_info = DealInfo(
             deal_id=deal_id,
@@ -1542,252 +1648,36 @@ async def final_report_audio(
             sales_rep=sales_rep,
             call_date=call_date
         )
-        # Use transcript from form if provided, otherwise use transcribed text
-        final_transcript = transcript.strip() if transcript and transcript.strip() else transcript_text
         
-        # Always score transcript if we have meaningful content (from form or transcription)
-        unified_result = None
-        if final_transcript and len(final_transcript) > 50:  # Has meaningful transcript
+        # Use transcript from form parameter - no transcription needed
+        if not transcript or not transcript.strip():
+            raise HTTPException(status_code=400, detail="Transcript is required. Please provide the transcript parameter.")
+        
+        final_transcript = transcript.strip()
+        
+        # Generate report using unified function (scores transcript + generates summaries)
+        if final_transcript and len(final_transcript) > 50:
             cfg = get_default_config()
             grader = _make_grader()
-            # Use unified report generation and save to database
             unified_result = _generate_unified_report(final_transcript, deal_info, grader)
-            report_payload = unified_result.get("final_report", {})
+            
             # Save to database
             _save_call_record(deal_info, final_transcript, unified_result, str(audio_path))
-        else:
-            # Audio-only report: cache by audio file hash to avoid recompute for same upload
-            content_hash = f"audio-only|{file_hash}"
-            cached = _get_cached_analysis(content_hash, "final_report_audio", deal_info.deal_id)
-            if cached:
-                report_payload = cached
-            else:
-                report = _generate_audio_only_report(asr.segments if 'asr' in locals() else [], deal_info)
-                report_payload = report.model_dump()
-                _cache_analysis(content_hash, deal_info.deal_id, "final_report_audio", report_payload)
-        # Compute audio metrics and identify poor segments for stripping
-        metrics = _compute_audio_metrics(asr.segments)
-        agent_id = agent_speaker_id or _choose_agent_speaker_id(metrics)
-        poor_segments = _identify_poor_segments(asr.segments, agent_id)
-        # Debug metrics
-        try:
-            logger.info(f"Audio metrics: duration={metrics.get('total_duration')} share={metrics.get('talk_time_share')} pauses={metrics.get('long_pauses')}")
-            print("[debug] audio_metrics:", metrics)
-            print("[debug] agent_speaker_id:", agent_id)
-        except Exception:
-            pass
-
-        # Build retained segments by excluding poor ones (agent only)
-        retained = []
-        for seg in asr.segments:
-            if agent_id and seg.speaker_id == agent_id:
-                # skip if marked poor
-                if any(ps["start"] == float(seg.start) and ps["end"] == float(seg.end) for ps in poor_segments):
-                    continue
-            retained.append({"start": float(seg.start), "end": float(seg.end), "speaker_id": seg.speaker_id})
-
-        # SER (Speech Emotion Recognition) using AWS SageMaker endpoints - COMMENTED OUT
-        # Predict audio sentiment via SageMaker SER endpoint (replaces local HF model)
-        # client_id = _choose_client_speaker_id(metrics, agent_id)
-        # cfg = get_default_config()
-        # # Full distribution for fusion
-        # ser_dist = predict_emotion_distribution(audio_path)
-        # if ser_dist:
-        #     top = ser_dist[0]
-        #     ser_label = str(top.get("label", "Neutral"))
-        #     ser_conf = float(top.get("score", 0.5))
-        # else:
-        #     ser_label, ser_conf = ("Neutral", 0.5)
-        # audio_sentiment = ser_label or "Neutral"
-        # try:
-        #     logger.info(f"SER base sentiment (SageMaker): {audio_sentiment} (p={ser_conf})")
-        #     print("[debug] SER base (sagemaker):", {"label": ser_label, "confidence": ser_conf})
-        # except Exception:
-        #     pass
-
-        # Wav2Vec2-based features (small summary)
-        audio_feats = _summarize_audio_features(audio_path)
-
-        # Compute text-based emotion from transcript (ASR transcript if none provided)
-        text_src = transcript if (transcript and transcript.strip()) else transcript_text
-        text_emotion_label = "Neutral"
-        text_emotion_conf = 0.5
-        try:
-            cfg = get_default_config()
-            client_llm = _make_llm_client(cfg.provider, cfg.region, cfg.model_id, cfg.temperature, cfg.max_tokens)
-            emo_raw = client_llm.generate(system="You are a precise conversation analyst.", user=_build_emotion_prompt(text_src))
-            emo_json = try_load_json(emo_raw)
-            text_emotion_label = str(emo_json.get("label", "Neutral"))
-            text_emotion_conf = float(emo_json.get("confidence", 0.5))
-        except Exception:
-            pass
-
-        # SER emotion fusion - COMMENTED OUT (was combining SageMaker SER with text analysis)
-        # Enhanced emotion fusion: Combine SageMaker SER with text analysis
-        # def _map_text_label(lab: str) -> str:
-        #     l = (lab or "").strip().lower()
-        #     mapping = {
-        #         "happy": "happy", "joy": "happy", "excited": "happy", "pleased": "happy",
-        #         "neutral": "neutral", "calm": "neutral", "content": "neutral",
-        #         "angry": "angry", "frustrated": "angry", "annoyed": "angry", "irritated": "angry",
-        #         "sad": "sad", "sadness": "sad", "disappointed": "sad", "upset": "sad",
-        #         "disgust": "disgust", "disgusted": "disgust",
-        #         "fear": "fearful", "fearful": "fearful", "anxious": "fearful", "worried": "fearful", "confused": "fearful",
-        #         "surprised": "surprised", "shock": "surprised", "amazed": "surprised",
-        #         "mixed": "neutral", "uncertain": "neutral"
-        #     }
-        #     return mapping.get(l, "neutral")
-
-        # # Build comprehensive audio probabilities from SageMaker SER
-        # audio_probs: Dict[str, float] = {k: 0.0 for k in [
-        #     "angry", "fearful", "happy", "neutral", "surprised", "sad", "disgust"
-        # ]}
-        # for it in (ser_dist or []):
-        #     lab = str(it.get("label", "")).lower()
-        #     if lab in audio_probs:
-        #         try:
-        #             audio_probs[lab] = float(it.get("score", 0.0))
-        #         except Exception:
-        #             pass
-
-        # # Enhanced text emotion distribution with confidence scaling
-        # mapped_text = _map_text_label(text_emotion_label)
-        # text_probs = {k: 0.0 for k in audio_probs.keys()}
-        # 
-        # # Distribute text confidence more intelligently
-        # primary_confidence = max(0.0, min(1.0, text_emotion_conf))
-        # text_probs[mapped_text] = primary_confidence
-        # 
-        # # Add some probability to related emotions based on confidence
-        # if primary_confidence > 0.3:
-        #     related_emotions = {
-        #         "happy": ["neutral"],
-        #         "angry": ["fearful"],
-        #         "sad": ["neutral", "fearful"],
-        #         "fearful": ["neutral", "sad"],
-        #         "surprised": ["happy", "neutral"],
-        #         "neutral": [],
-        #         "disgust": ["angry"]
-        #     }
-        #     for related in related_emotions.get(mapped_text, []):
-        #         text_probs[related] = max(text_probs[related], primary_confidence * 0.3)
-
-        # # Dynamic weighting based on confidence and content quality
-        # audio_confidence = max(0.3, min(0.9, float(ser_conf or 0.5)))
-        # text_confidence = max(0.3, min(0.9, float(text_emotion_conf or 0.5)))
-        # 
-        # # Boost audio weight if we have good audio data and text is uncertain
-        # if audio_confidence > 0.7 and text_confidence < 0.6:
-        #     audio_weight = 0.8
-        #     text_weight = 0.2
-        # # Boost text weight if audio is uncertain but text is confident
-        # elif text_confidence > 0.7 and audio_confidence < 0.6:
-        #     audio_weight = 0.2
-        #     text_weight = 0.8
-        # # Balanced approach for moderate confidences
-        # else:
-        #     w_sum = audio_confidence + text_confidence
-        #     audio_weight = audio_confidence / w_sum if w_sum > 0 else 0.5
-        #     text_weight = text_confidence / w_sum if w_sum > 0 else 0.5
-
-        # # Fuse probabilities with dynamic weights
-        # fused = {
-        #     k: audio_weight * audio_probs.get(k, 0.0) + text_weight * text_probs.get(k, 0.0) 
-        #     for k in audio_probs.keys()
-        # }
-        # 
-        # # Find the dominant emotion
-        # fused_label = max(fused.items(), key=lambda kv: kv[1])[0]
-        # fused_conf = float(fused[fused_label])
-        # 
-        # # Ensure minimum confidence threshold
-        # fused_conf = max(fused_conf, 0.3)
-
-        # # Enhanced consolidation for more nuanced overall call emotion
-        # def _consolidate_label(audio_top: str, text_raw: str, text_map: str, fused_lab: str) -> str:
-        #     a = (audio_top or "").lower()
-        #     t = (text_raw or "").lower()
-        #     tm = (text_map or "").lower()
-        #     
-        #     # Complex emotion combinations
-        #     if ("frustrat" in t or tm == "angry") and (a in ("fear", "fearful") or audio_probs.get("fearful", 0.0) >= 0.2):
-        #         return "Distressed"
-        #     elif ("confus" in t or "uncertain" in t) and (a == "neutral" or audio_probs.get("neutral", 0.0) >= 0.4):
-        #         return "Uncertain"
-        #     elif ("excit" in t or "pleased" in t) and (a == "happy" or audio_probs.get("happy", 0.0) >= 0.3):
-        #         return "Enthusiastic"
-        #     elif ("worried" in t or "anxious" in t) and (a in ("fearful", "neutral") or audio_probs.get("fearful", 0.0) >= 0.3):
-        #         return "Concerned"
-        #     elif ("disappoint" in t or "upset" in t) and (a in ("sad", "neutral") or audio_probs.get("sad", 0.0) >= 0.3):
-        #         return "Dissatisfied"
-        #     elif ("surpris" in t or "shock" in t) and (a == "surprised" or audio_probs.get("surprised", 0.0) >= 0.3):
-        #         return "Surprised"
-        #     
-        #     # Single emotion mapping with context
-        #     synonyms = {
-        #         "fearful": "Anxious" if ("worri" in t or "concern" in t) else "Apprehensive",
-        #         "angry": "Frustrated" if ("frustrat" in t) else "Irritated" if ("annoy" in t) else "Angry",
-        #         "sad": "Disappointed" if ("disappoint" in t) else "Concerned" if ("concern" in t) else "Saddened",
-        #         "disgust": "Displeased" if ("displeas" in t) else "Averse",
-        #         "surprised": "Pleasantly Surprised" if ("pleas" in t) else "Surprised",
-        #         "happy": "Pleased" if ("pleas" in t) else "Satisfied" if ("satisfi" in t) else "Happy",
-        #         "neutral": "Professional" if ("thank" in t or "appreciat" in t) else "Neutral",
-        #     }
-        #     return synonyms.get(fused_lab, fused_lab.title())
-
-        # consolidated_label = _consolidate_label(audio_sentiment, text_emotion_label, mapped_text, fused_label)
-
-        # Use text-based emotion only (SER disabled)
-        consolidated_label = text_emotion_label.title() if text_emotion_label else "Neutral"
-        client_id = _choose_client_speaker_id(metrics, agent_id)
-
-        # Generate detailed emotion explanation for text-only reports
-        emotion_explanation = _generate_emotion_explanation(
-            consolidated_label, 0.0, text_emotion_conf,
-            "N/A", text_emotion_label, 0.0, 1.0
-        )
-
-        # Start with report payload (from cache or fresh)
-        payload = report_payload.copy()
-        payload.update({
-            "call_emotion": consolidated_label,
-            "emotion_explanation": emotion_explanation,
-        })
-        
-        # Add scoring data if unified_result exists (transcript was scored)
-        if unified_result:
-            payload.update({
-                "rubric_result": unified_result.get("rubric_result", {}),
-                "criteria_scores": unified_result.get("criteria_scores", []),
-                "rubric_percentage": unified_result.get("rubric_percentage", 0),
-                "overall_score": unified_result.get("overall_score", 0),
-            })
-        
-        payload.update({
-            "audio_analysis": {
-                "audio_metrics": metrics,
-                "agent_speaker_id": agent_id,
-                "client_speaker_id": client_id,
-                "poor_segments": poor_segments,
-                "retained_segments": retained,
-                "audio_sentiment": consolidated_label,
-                # SER prediction - COMMENTED OUT (was using AWS SageMaker endpoints)
-                # "ser_prediction": {
-                #     "label": consolidated_label,
-                #     "confidence": fused_conf,
-                #     "model": "sagemaker-ser",
-                #     "raw_fused_label": fused_label.title(),
-                #     "audio_top": {"label": audio_sentiment.title(), "confidence": ser_conf},
-                #     "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf, "mapped": mapped_text},
-                #     "weights": {"audio": audio_weight, "text": text_weight},
-                #     "distribution": ser_dist,
-                # },
-                "text_emotion": {"label": text_emotion_label, "confidence": text_emotion_conf},
-                "audio_features": audio_feats,
+            
+            # Build response payload
+            payload = {
+                "deal_id": deal_info.deal_id,
+                "transcript": final_transcript,
+                **unified_result,
+                "cached": False
             }
-        })
-        # Ensure JSON compliance (no NaN/Infinity etc.)
-        return JSONResponse(_to_json_safe(payload))
+            
+            return JSONResponse(payload)
+        else:
+            raise HTTPException(status_code=400, detail="Transcript is too short or empty.")
+            
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Final report (audio) failed for deal_id {deal_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
