@@ -17,6 +17,12 @@ logger = logging.getLogger(__name__)
 # Simple cache for transcript results
 _transcript_cache: Dict[str, EvaluationResult] = {}
 
+def clear_transcript_cache():
+	"""Clear the in-memory transcript cache. Useful when prompt or scoring logic changes."""
+	global _transcript_cache
+	_transcript_cache.clear()
+	logger.info("Transcript cache cleared")
+
 
 class TranscriptGrader:
 	def __init__(
@@ -137,28 +143,30 @@ class TranscriptGrader:
 					)
 				)
 			else:
-				# Validate and normalize points (binary scoring: yes/no/na only)
-				# Yes = full points (parameter cleared), No = 0 points, NA = full points (not applicable)
-				raw_points = match.get("points_awarded", "no")
+				# Validate and normalize points (numeric scoring: 0 to max_points, or 'na')
+				raw_points = match.get("points_awarded", 0)
 				points = 0
 				
-				# Only accept yes/no/na as string values
+				# Handle different input types
 				if isinstance(raw_points, str):
 					rating = raw_points.strip().lower()
-					if rating == "yes":
-						points = rc.max_points  # Full points for Yes (parameter cleared)
-					elif rating == "no":
-						points = 0  # Zero points for No (parameter not cleared)
-					elif rating == "na":
+					if rating == "na":
 						points = rc.max_points  # Full points for NA (not applicable = full credit)
 					else:
-						# Invalid string value, default to 0 (No)
-						points = 0
+						# Try to parse as number
+						try:
+							points = float(rating)
+						except (ValueError, TypeError):
+							# Invalid string value, default to 0
+							points = 0
+				elif isinstance(raw_points, (int, float)):
+					# Numeric value - use directly
+					points = float(raw_points)
 				else:
-					# Non-string values are not allowed, default to 0 (No)
+					# Invalid type, default to 0
 					points = 0
 
-				# Ensure points are within valid range
+				# Ensure points are within valid range (0 to max_points)
 				points = int(round(max(0, min(rc.max_points, points))))
 
 				criteria_scores.append(

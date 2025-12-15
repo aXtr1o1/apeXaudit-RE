@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from .config import get_default_config
 from .schemas import Rubric, EvaluationResult
-from .grader import TranscriptGrader
+from .grader import TranscriptGrader, clear_transcript_cache
 from .asr_client import transcribe_audio_file, segments_to_transcript_text, ASRClientError
 from .openai_client import OpenAIClient
 from .bedrock_client import BedrockClient
@@ -1821,7 +1821,8 @@ async def transcribe_audio(file: UploadFile = File(...)):
         file_hash = _get_file_hash(file_content)
         
         # Check cache first
-        cached_result = _get_cached_transcription(file_hash)
+        # cached_result = _get_cached_transcription(file_hash)
+        cached_result = None
         if cached_result:
             logger.info(f"Using cached transcription for file: {file.filename}")
             payload = {
@@ -1843,7 +1844,7 @@ async def transcribe_audio(file: UploadFile = File(...)):
         transcript_text = segments_to_transcript_text(asr.segments)
         
         # Cache the result
-        _cache_transcription(file_hash, file.filename, transcript_text, asr.language_code)
+        # _cache_transcription(file_hash, file.filename, transcript_text, asr.language_code)
         
         payload = {
             "transcript": transcript_text,
@@ -2490,3 +2491,12 @@ async def cleanup_database_endpoint():
         return JSONResponse({"status": "success", "message": "Database cleaned up - only Lakshmi's calls remain"})
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Cleanup failed: {str(e)}")
+
+@app.post("/admin/clear-cache")
+async def clear_cache_endpoint():
+    """Admin endpoint to clear the in-memory transcript cache. Useful when prompt or scoring logic changes."""
+    try:
+        clear_transcript_cache()
+        return JSONResponse({"status": "success", "message": "Transcript cache cleared"})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cache clearing failed: {str(e)}")

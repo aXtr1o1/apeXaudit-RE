@@ -98,7 +98,7 @@ def transcribe_audio_file(audio_path: Path, *, model_id: str = "scribe_v1") -> '
         resp = requests.post(url, headers=headers, data=data, files=files, timeout=timeout_seconds)
         resp.raise_for_status()
         payload: Dict = resp.json()
-        print(f"[ElevenLabs] Transcription completed successfully")
+        print(f"[ElevenLabs] Transcription completed successfully {payload}")
     except requests.exceptions.HTTPError as e:
         try:
             error_detail = e.response.json().get("detail", {}).get("message", str(e))
