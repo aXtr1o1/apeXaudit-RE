@@ -21,23 +21,41 @@
 
 .sidebar-header {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   padding: 0 20px 30px 20px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   margin-bottom: 20px;
 }
 
+.sidebar-logo-container {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  justify-content: center;
+}
+
 .sidebar-logo {
-  height: 32px;
+  height: 48px;
   width: auto;
   object-fit: contain;
 }
 
 .sidebar-title {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: bold;
   color: white;
+  font-family: 'Playfair Display', serif;
+}
+
+.sidebar-subtitle {
+  font-size: 11px;
+  color: #CCCCCC;
+  text-align: center;
+  line-height: 1.4;
+  width: 100%;
 }
 
 .dashboard-header,

@@ -1,5 +1,6 @@
 ﻿import React from 'react'
 import './App.css'
+import logo from './assets/logo.png'
 
 const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:8000'
 
@@ -45,6 +46,8 @@ function App() {
   const [finalReport, setFinalReport] = React.useState(null)
   const [isRubricOpen, setIsRubricOpen] = React.useState(false)
   const [isDragActive, setIsDragActive] = React.useState(false)
+  const [activeTab, setActiveTab] = React.useState('scores') // 'scores' or 'summaries'
+  const [activeExecutiveTab, setActiveExecutiveTab] = React.useState('scores') // For Executive Board popup
   
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
@@ -186,6 +189,7 @@ function App() {
         callData: callData,
         dealData: dealData
       })
+      setActiveExecutiveTab('scores') // Reset to scores tab when opening
       setIsExecutiveRubricOpen(true)
     } catch (e) {
       setError(e?.message || 'Failed to load call details')
@@ -592,17 +596,11 @@ function App() {
     <div className="erp-root">
       <div className="erp-sidebar">
         <div className="sidebar-header">
-          <img src="https://www.adityaramgroup.com/wp-content/uploads/2022/05/AG-LOGO-icon.png" alt="Adityaram" className="sidebar-logo" onError={(e) => { 
-            e.target.style.display = 'none';
-            const parent = e.target.parentElement;
-            if (parent && !parent.querySelector('.logo-fallback')) {
-              const fallback = document.createElement('div');
-              fallback.className = 'logo-fallback sidebar-title';
-              fallback.textContent = 'Adityaram';
-              parent.appendChild(fallback);
-            }
-          }} />
-          <div className="sidebar-title">ERP</div>
+          <div className="sidebar-logo-container">
+            <img src={logo} alt="Company Logo" className="sidebar-logo" />
+            <div className="sidebar-title">aXtrLabs</div>
+          </div>
+          <div className="sidebar-subtitle">ReaaEstate Pre-Sales Call Audit System</div>
         </div>
         <nav className="sidebar-nav">
           <button
@@ -799,6 +797,18 @@ function App() {
           const callData = selectedCallResult.callData
           const dealData = selectedCallResult.dealData
           
+          // Extract report data from dealData
+          let reportData = null
+          if (dealData?.report_data) {
+            try {
+              reportData = typeof dealData.report_data === 'string' ? JSON.parse(dealData.report_data) : dealData.report_data
+            } catch (e) {
+              console.error('Failed to parse report_data:', e)
+            }
+          } else if (dealData?.final_report) {
+            reportData = typeof dealData.final_report === 'string' ? JSON.parse(dealData.final_report) : dealData.final_report
+          }
+          
           // Categorize criteria based on Empire rubric structure
           const categorizedCriteria = {
             'Greetings': [],
@@ -862,6 +872,44 @@ function App() {
                   <button className="modal-close" onClick={() => setIsExecutiveRubricOpen(false)}>x</button>
                 </div>
                 
+                {/* Tab Navigation */}
+                <div className="modal-tabs" style={{ display: 'flex', gap: '8px', padding: '0 24px', borderBottom: '1px solid #e5e7eb', marginBottom: '16px' }}>
+                  <button
+                    className={`modal-tab ${activeExecutiveTab === 'scores' ? 'active' : ''}`}
+                    onClick={() => setActiveExecutiveTab('scores')}
+                    style={{
+                      padding: '12px 24px',
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      borderBottom: activeExecutiveTab === 'scores' ? '2px solid #ff6b9d' : '2px solid transparent',
+                      color: activeExecutiveTab === 'scores' ? '#ff6b9d' : '#666',
+                      fontWeight: activeExecutiveTab === 'scores' ? 600 : 400,
+                      fontSize: '14px'
+                    }}
+                  >
+                    Scores
+                  </button>
+                  <button
+                    className={`modal-tab ${activeExecutiveTab === 'summaries' ? 'active' : ''}`}
+                    onClick={() => setActiveExecutiveTab('summaries')}
+                    disabled={!reportData}
+                    style={{
+                      padding: '12px 24px',
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: reportData ? 'pointer' : 'not-allowed',
+                      borderBottom: activeExecutiveTab === 'summaries' ? '2px solid #ff6b9d' : '2px solid transparent',
+                      color: reportData ? (activeExecutiveTab === 'summaries' ? '#ff6b9d' : '#666') : '#ccc',
+                      fontWeight: activeExecutiveTab === 'summaries' ? 600 : 400,
+                      fontSize: '14px',
+                      opacity: reportData ? 1 : 0.5
+                    }}
+                  >
+                    Summaries
+                  </button>
+                </div>
+                
                 <div className="rubric-modal-content">
                   {/* Left Panel */}
                   <div className="rubric-left-panel">
@@ -902,46 +950,86 @@ function App() {
 
                   {/* Right Panel */}
                   <div className="rubric-right-panel">
-                    {Object.entries(categorizedCriteria).map(([category, categoryCriteria]) => (
-                      categoryCriteria.length > 0 && (
-                        <div 
-                          key={category} 
-                          className="rubric-category-group"
-                          style={{ 
-                            gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
-                          }}
-                        >
+                    {activeExecutiveTab === 'scores' ? (
+                      Object.entries(categorizedCriteria).map(([category, categoryCriteria]) => (
+                        categoryCriteria.length > 0 && (
                           <div 
-                            className="rubric-category-header"
+                            key={category} 
+                            className="rubric-category-group"
                             style={{ 
-                              gridRow: `1 / ${categoryCriteria.length + 1}`,
-                              gridColumn: 1
+                              gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
                             }}
                           >
-                            {category}
-                          </div>
-                          {categoryCriteria.map((c, index) => {
-                            const scoreLabel = getScoreLabel(c)
-                            const scoreColorValue = getScoreColor(c)
-                            return (
-                              <div 
-                                key={c.id} 
-                                className="rubric-criterion-item"
-                                style={{ gridRow: index + 1, gridColumn: 2 }}
-                              >
-                                <span className="rubric-criterion-name">{c.name}</span>
-                                <span 
-                                  className="rubric-criterion-score" 
-                                  style={{ color: scoreColorValue, fontWeight: 700 }}
+                            <div 
+                              className="rubric-category-header"
+                              style={{ 
+                                gridRow: `1 / ${categoryCriteria.length + 1}`,
+                                gridColumn: 1
+                              }}
+                            >
+                              {category}
+                            </div>
+                            {categoryCriteria.map((c, index) => {
+                              const scoreLabel = getScoreLabel(c)
+                              const scoreColorValue = getScoreColor(c)
+                              return (
+                                <div 
+                                  key={c.id} 
+                                  className="rubric-criterion-item"
+                                  style={{ gridRow: index + 1, gridColumn: 2 }}
                                 >
-                                  {c.points_awarded}
-                                </span>
+                                  <span className="rubric-criterion-name">{c.name}</span>
+                                  <span 
+                                    className="rubric-criterion-score" 
+                                    style={{ color: scoreColorValue, fontWeight: 700 }}
+                                  >
+                                    {c.points_awarded}
+                                  </span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )
+                      ))
+                    ) : (
+                      reportData ? (
+                        <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                          {reportData.overall_summary && (
+                            <div>
+                              <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Overall Summary</h3>
+                              <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                {reportData.overall_summary}
                               </div>
-                            )
-                          })}
+                            </div>
+                          )}
+                          {reportData.client_summary && (
+                            <div>
+                              <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Client Summary</h3>
+                              <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                {reportData.client_summary}
+                              </div>
+                            </div>
+                          )}
+                          {reportData.agent_summary && (
+                            <div>
+                              <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Agent Summary</h3>
+                              <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                {reportData.agent_summary}
+                              </div>
+                            </div>
+                          )}
+                          {!reportData.overall_summary && !reportData.client_summary && !reportData.agent_summary && (
+                            <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
+                              No summaries available for this call.
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
+                          No summaries available for this call.
                         </div>
                       )
-                    ))}
+                    )}
                   </div>
                 </div>
               </div>
@@ -1396,7 +1484,10 @@ function App() {
                 <button
                   type="button"
                   className="score-big score-button"
-                  onClick={() => setIsRubricOpen(true)}
+                  onClick={() => {
+                    setActiveTab('scores') // Reset to scores tab when opening
+                    setIsRubricOpen(true)
+                  }}
                   disabled={!result || !criteria.length}
                   style={{ color: scoreColor }}
                 >
@@ -1527,6 +1618,44 @@ function App() {
                       <button className="modal-close" onClick={() => setIsRubricOpen(false)}>x</button>
                     </div>
                     
+                    {/* Tab Navigation */}
+                    <div className="modal-tabs" style={{ display: 'flex', gap: '8px', padding: '0 24px', borderBottom: '1px solid #e5e7eb', marginBottom: '16px' }}>
+                      <button
+                        className={`modal-tab ${activeTab === 'scores' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('scores')}
+                        style={{
+                          padding: '12px 24px',
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          borderBottom: activeTab === 'scores' ? '2px solid #ff6b9d' : '2px solid transparent',
+                          color: activeTab === 'scores' ? '#ff6b9d' : '#666',
+                          fontWeight: activeTab === 'scores' ? 600 : 400,
+                          fontSize: '14px'
+                        }}
+                      >
+                        Scores
+                      </button>
+                      <button
+                        className={`modal-tab ${activeTab === 'summaries' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('summaries')}
+                        disabled={!finalReport}
+                        style={{
+                          padding: '12px 24px',
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: finalReport ? 'pointer' : 'not-allowed',
+                          borderBottom: activeTab === 'summaries' ? '2px solid #ff6b9d' : '2px solid transparent',
+                          color: finalReport ? (activeTab === 'summaries' ? '#ff6b9d' : '#666') : '#ccc',
+                          fontWeight: activeTab === 'summaries' ? 600 : 400,
+                          fontSize: '14px',
+                          opacity: finalReport ? 1 : 0.5
+                        }}
+                      >
+                        Summaries
+                      </button>
+                    </div>
+                    
                     <div className="rubric-modal-content">
                       {/* Left Panel */}
                       <div className="rubric-left-panel">
@@ -1567,45 +1696,85 @@ function App() {
 
                       {/* Right Panel */}
                       <div className="rubric-right-panel">
-                        {Object.entries(categorizedCriteria).map(([category, categoryCriteria]) => (
-                          categoryCriteria.length > 0 && (
-                            <div 
-                              key={category} 
-                              className="rubric-category-group"
-                              style={{ 
-                                gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
-                              }}
-                            >
+                        {activeTab === 'scores' ? (
+                          Object.entries(categorizedCriteria).map(([category, categoryCriteria]) => (
+                            categoryCriteria.length > 0 && (
                               <div 
-                                className="rubric-category-header"
+                                key={category} 
+                                className="rubric-category-group"
                                 style={{ 
-                                  gridRow: `1 / ${categoryCriteria.length + 1}`
+                                  gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
                                 }}
                               >
-                                {category}
-                              </div>
-                              {categoryCriteria.map((c, index) => {
-                                const scoreLabel = getScoreLabel(c)
-                                const scoreColorValue = getScoreColor(c)
-                                return (
-                                  <div 
-                                    key={c.id} 
-                                    className="rubric-criterion-item"
-                                    style={{ gridRow: index + 1 }}
-                                  >
-                                    <span className="rubric-criterion-name">{c.name}</span>
-                                    <span 
-                                      className="rubric-criterion-score"
-                                      style={{ color: scoreColorValue, fontWeight: 700 }}
+                                <div 
+                                  className="rubric-category-header"
+                                  style={{ 
+                                    gridRow: `1 / ${categoryCriteria.length + 1}`
+                                  }}
+                                >
+                                  {category}
+                                </div>
+                                {categoryCriteria.map((c, index) => {
+                                  const scoreLabel = getScoreLabel(c)
+                                  const scoreColorValue = getScoreColor(c)
+                                  return (
+                                    <div 
+                                      key={c.id} 
+                                      className="rubric-criterion-item"
+                                      style={{ gridRow: index + 1 }}
                                     >
-                                      {c.points_awarded}
-                                    </span>
+                                      <span className="rubric-criterion-name">{c.name}</span>
+                                      <span 
+                                        className="rubric-criterion-score"
+                                        style={{ color: scoreColorValue, fontWeight: 700 }}
+                                      >
+                                        {c.points_awarded}
+                                      </span>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )
+                          ))
+                        ) : (
+                          finalReport ? (
+                            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                              {finalReport.overall_summary && (
+                                <div>
+                                  <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Overall Summary</h3>
+                                  <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                    {finalReport.overall_summary}
                                   </div>
-                                )
-                              })}
+                                </div>
+                              )}
+                              {finalReport.client_summary && (
+                                <div>
+                                  <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Client Summary</h3>
+                                  <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                    {finalReport.client_summary}
+                                  </div>
+                                </div>
+                              )}
+                              {finalReport.agent_summary && (
+                                <div>
+                                  <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Agent Summary</h3>
+                                  <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                    {finalReport.agent_summary}
+                                  </div>
+                                </div>
+                              )}
+                              {!finalReport.overall_summary && !finalReport.client_summary && !finalReport.agent_summary && (
+                                <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
+                                  No summaries available. Please generate a report first.
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
+                              No summaries available. Please generate a report first.
                             </div>
                           )
-                        ))}
+                        )}
                       </div>
                     </div>
                   </div>
