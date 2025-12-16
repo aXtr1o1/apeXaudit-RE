@@ -1,21 +1,19 @@
-from pathlib import Path
-from dataclasses import dataclass
+"""
+Configuration settings for the API.
+"""
 
+import os
+from dotenv import load_dotenv
 
-@dataclass(frozen=True)
-class AppConfig:
-	# Defaults: OpenAI provider
-	provider: str = "openai"  # or "bedrock"
-	model_id: str = "gpt-4o-mini"
-	region: str | None = None  # required for bedrock
-	temperature: float = 0.0
-	max_tokens: int = 4000
-	consensus_attempts: int = 1
-	rubric_path: Path = Path("api/empire_rubric.yaml")
-	transcripts_dir: Path = Path("fuel-docs")
-	output_dir: Path = Path("grading-output")
-	ser_model_path: Path | None = Path("api/ser_model.h5")
+# Load environment variables
+load_dotenv(override=True)
 
+# ElevenLabs API configuration
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+ELEVENLABS_TRANSCRIPTION_URL = "https://api.elevenlabs.io/v1/speech-to-text"
+ELEVENLABS_MODEL_ID = "scribe_v1"  # Latest ElevenLabs transcription model
 
-def get_default_config() -> AppConfig:
-	return AppConfig()
+# OpenAI API configuration
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Default to gpt-4o-mini for cost efficiency
+

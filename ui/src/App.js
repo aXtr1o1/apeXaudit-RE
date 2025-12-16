@@ -32,6 +32,8 @@ function App() {
   const [audioFile, setAudioFile] = React.useState(null)
   const [textFile, setTextFile] = React.useState(null)
   const [transcript, setTranscript] = React.useState('')
+  const [speakerSegments, setSpeakerSegments] = React.useState([])
+  const [transcriptionMetadata, setTranscriptionMetadata] = React.useState(null)
   const [result, setResult] = React.useState(null)
   const [isTranscribing, setIsTranscribing] = React.useState(false)
   const [isReviewing, setIsReviewing] = React.useState(false)
@@ -48,9 +50,34 @@ function App() {
   const [isDragActive, setIsDragActive] = React.useState(false)
   const [activeTab, setActiveTab] = React.useState('scores') // 'scores' or 'summaries'
   const [activeExecutiveTab, setActiveExecutiveTab] = React.useState('scores') // For Executive Board popup
+  const [executiveExpandedIds, setExecutiveExpandedIds] = React.useState({})
+  const [auditExpandedIds, setAuditExpandedIds] = React.useState({})
   
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
+
+  // Simple renderer to turn **bold** markers into <strong> for readability
+  const renderWithBold = (value) => {
+    if (value == null) return null
+    const text = String(value)
+    if (!text.includes('**')) return text
+    const parts = text.split(/(\*\*[^*]+\*\*)/g)
+    return parts.map((part, idx) => {
+      const match = part.match(/^\*\*([^*]+)\*\*$/)
+      if (match) {
+        return <strong key={idx}>{match[1]}</strong>
+      }
+      return <span key={idx}>{part}</span>
+    })
+  }
+
+  // Helper function to format time in seconds to MM:SS format
+  const formatTime = (seconds) => {
+    if (typeof seconds !== 'number' || isNaN(seconds)) return '0:00'
+    const mins = Math.floor(seconds / 60)
+    const secs = Math.floor(seconds % 60)
+    return `${mins}:${secs.toString().padStart(2, '0')}`
+  }
 
   // Fetch dashboard data
   const fetchDashboardData = React.useCallback(async () => {
@@ -244,6 +271,8 @@ function App() {
   // Call Audit functions
   const resetForNewInput = React.useCallback(() => {
     setTranscript('')
+    setSpeakerSegments([])
+    setTranscriptionMetadata(null)
     setResult(null)
     setIsRubricOpen(false)
     setDealReview(null)
@@ -346,8 +375,42 @@ function App() {
           if (xhr.status >= 200 && xhr.status < 300) {
             try {
               const json = JSON.parse(xhr.responseText)
-              const t = (json && (json.transcript || (json.metadata && json.metadata.transcript))) || ''
-              if (t) setTranscript(t)
+              // New API returns 'transcription' field with speaker_segments and timing info
+              const t = (json && json.transcription) || ''
+              if (t) {
+                setTranscript(t)
+                // Store speaker segments and timing data for display and analysis
+                if (json.speaker_segments && json.speaker_segments.length > 0) {
+                  setSpeakerSegments(json.speaker_segments)
+                  setTranscriptionMetadata({
+                    duration: json.duration,
+                    language_code: json.language_code,
+                    speaker_count: json.speaker_count || json.speaker_segments.length,
+                    metadata: json.metadata
+                  })
+                  console.log('Speaker segments received:', json.speaker_segments.length, 'segments')
+                  console.log('Speakers detected:', json.speaker_count || 'unknown')
+                  console.log('Duration:', json.duration, 'seconds')
+                  console.log('Language:', json.language_code)
+                  
+                  // Format transcript with speaker labels for display
+                  const formattedTranscript = json.speaker_segments.map(seg => {
+                    const timeStr = `[${formatTime(seg.start_time)} - ${formatTime(seg.end_time)}]`
+                    return `${seg.speaker} ${timeStr}\n${seg.text}`
+                  }).join('\n\n')
+                  
+                  console.log(`Formatted transcript length: ${formattedTranscript.length} characters`)
+                  console.log(`Number of segments formatted: ${json.speaker_segments.length}`)
+                  console.log(`Last segment:`, json.speaker_segments[json.speaker_segments.length - 1])
+                  
+                  setTranscript(formattedTranscript)
+                } else {
+                  setSpeakerSegments([])
+                  setTranscriptionMetadata(null)
+                }
+              } else {
+                reject(new Error('No transcription received from API'))
+              }
               setResult(null)
               setIsRubricOpen(false)
               setFinalReport(null)
@@ -379,64 +442,44 @@ function App() {
         setError('Transcript is empty. Transcribe or upload text first.')
         return
       }
-      if (!dealId || !dealId.trim()) {
-        setError('Deal ID is required. Please fill in the Deal Information section above.')
-        return
+
+      // Build payload expected by the new /score-transcript endpoint
+      const payload = {
+        transcription: transcript,
+        // speaker_segments is optional for scoring, but include if available
+        speaker_segments: speakerSegments && speakerSegments.length > 0 ? speakerSegments : []
       }
-      if (!clientName || !clientName.trim()) {
-        setError('Client name is required. Please fill in the Deal Information section above.')
-        return
-      }
-      if (!salesRep || !salesRep.trim()) {
-        setError('Sales Rep is required. Please fill in the Deal Information section above.')
-        return
-      }
-      if (dealId && clientName && salesRep) {
-        const payload = {
-          text: transcript,
-          deal_info: {
-            deal_id: dealId,
-            client_name: clientName,
-            sales_rep: salesRep,
-            call_date: callDate || null,
-            expected_outcome: 'pending'
-          }
-        }
-        const resp = await fetch(`${API_BASE}/review-deal`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        })
-        if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
-        const json = await resp.json()
-        setDealReview(json)
-        setIsRubricOpen(false)
-        setResult({
-          rubric_title: 'Deal Review',
-          total_points: json.max_score,
-          total_score: json.overall_score,
-          criteria: (json.criteria_scores || []).map((c, i) => ({
-            id: String(i),
-            name: c.name,
-            description: c.rationale || '',
-            max_points: c.max_score,
-            points_awarded: c.score,
-            rationale: c.rationale || ''
-          })),
-          metadata: json.metadata || {},
-          passed: (json.percentage || 0) >= 60
-        })
-      } else {
-        const resp = await fetch(`${API_BASE}/score`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: transcript })
-        })
-        if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
-        const json = await resp.json()
-        setIsRubricOpen(false)
-        setResult(json)
-      }
+
+      const resp = await fetch(`${API_BASE}/score-transcript`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+
+      if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
+
+      const json = await resp.json()
+
+      // Map API response from score_transcript() to UI-friendly structure
+      setDealReview(null)
+      setIsRubricOpen(false)
+      setResult({
+        rubric_title: json.rubric_title || 'Empire Pre-Sales Call — Quality Rubric',
+        total_points: json.total_points || 100,
+        total_score: json.total_score || 0,
+        criteria: (json.criteria_scores || []).map((c, i) => ({
+          id: c.id || String(i),
+          name: c.name || '',
+          description: c.rationale || '',
+          max_points: c.max_points || 0,
+          points_awarded: c.points_awarded || 0,
+          rationale: c.rationale || '',
+          response: c.response || undefined
+        })),
+        metadata: json.metadata || {},
+        passed: (json.percentage || 0) >= 60,
+        yes_no_na_responses: json.yes_no_na_responses || {}
+      })
     } catch (e) {
       setError(e?.message || 'Scoring failed')
     } finally {
@@ -447,126 +490,59 @@ function App() {
   const generateFinalReport = async () => {
     setError('')
     setFinalReport(null)
-    if (!dealId || !clientName || !salesRep) {
-      setError('Please provide Deal ID, Client, and Sales Rep')
-      return
-    }
     if (!transcript || !transcript.trim()) {
       setError('Transcript is empty. Transcribe or upload text first.')
       return
     }
-    if (!result || result.total_score === undefined) {
-      setError('Please score the transcript first using "Score Transcript" button before generating report.')
-      return
-    }
     setIsFinalizing(true)
     try {
-      if (audioFile) {
-        setStage('uploading')
-        setUploadPct(0)
-        await new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest()
-          const q = new URLSearchParams({
-            deal_id: dealId,
-            client_name: clientName,
-            sales_rep: salesRep,
-          })
-          if (callDate) q.append('call_date', callDate)
-          xhr.open('POST', `${API_BASE}/final-report-audio?${q.toString()}`)
-          xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) {
-              setUploadPct(Math.round((e.loaded / e.total) * 100))
-            }
-          }
-          xhr.onloadstart = () => setStage('uploading')
-          xhr.upload.onload = () => setStage('processing')
-          xhr.onerror = () => reject(new Error('Network error'))
-          xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-              try {
-                const json = JSON.parse(xhr.responseText)
-                // Set final report (extract final_report from response if present)
-                setFinalReport(json.final_report || json)
-                // Extract and set scoring data for display
-                if (json.rubric_result) {
-                  setResult({
-                    rubric_title: 'Empire Pre-Sales Call — Quality Rubric',
-                    total_points: json.rubric_result.total_points || 100,
-                    total_score: json.rubric_result.total_score || 0,
-                    criteria: (json.rubric_result.criteria || json.criteria_scores || []).map((c, i) => ({
-                      id: String(i),
-                      name: c.name || c.criteria_name,
-                      description: c.rationale || c.description || '',
-                      max_points: c.max_points || c.max_score,
-                      points_awarded: c.points_awarded || c.score,
-                      rationale: c.rationale || ''
-                    })),
-                    metadata: json.rubric_result.metadata || {},
-                    passed: (json.rubric_percentage || (json.rubric_result.total_score && json.rubric_result.total_points ? Math.round((json.rubric_result.total_score / json.rubric_result.total_points) * 100) : 0)) >= 60
-                  })
-                }
-                setStage('done')
-                resolve()
-              } catch (err) {
-                reject(err)
-              }
-            } else {
-              reject(new Error(`${xhr.status} ${xhr.responseText}`))
-            }
-          }
-          const form = new FormData()
-          form.append('file', audioFile)
-          if (transcript && transcript.trim()) form.append('transcript', transcript)
-          xhr.send(form)
-        })
-      } else {
-        const payload = {
-          text: transcript,
-          deal_info: {
-            deal_id: dealId,
-            client_name: clientName,
-            sales_rep: salesRep,
-            call_date: callDate || null,
-            expected_outcome: 'pending'
-          }
-        }
-        // Use unified endpoint that saves to database
-        const resp = await fetch(`${API_BASE}/generate-complete-report`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        })
-        if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
-        const json = await resp.json()
-        // Map response to expected format
-        setFinalReport(json.final_report || json)
-        // Also set result for scoring display
-        if (json.rubric_result) {
-          setResult({
-            rubric_title: json.rubric_result.rubric_title || 'Empire Pre-Sales Call — Quality Rubric',
-            total_points: json.rubric_result.total_points || 100,
-            total_score: json.rubric_result.total_score || 0,
-            criteria: (json.rubric_result.criteria || json.criteria_scores || []).map((c, i) => ({
-              id: c.id || String(i),
-              name: c.name || '',
-              description: c.description || '',
-              max_points: c.max_points || 0,
-              points_awarded: c.points_awarded || 0,
-              rationale: c.rationale || ''
-            })),
-            metadata: json.rubric_result.metadata || {},
-            passed: json.rubric_percentage ? (json.rubric_percentage >= 60) : (json.rubric_result.total_score && json.rubric_result.total_points ? Math.round((json.rubric_result.total_score / json.rubric_result.total_points) * 100) >= 60 : false)
-          })
-        }
+      if (!result || result.total_score === undefined) {
+        setError('Please score the transcript first using "Score Transcript" before generating report.')
+        return
       }
+
+      // Build payload for /generate-report endpoint
+      const transcriptPayload = {
+        transcription: transcript,
+        speaker_segments: speakerSegments && speakerSegments.length > 0 ? speakerSegments : []
+      }
+
+      const scorePayload = {
+        rubric_title: result.rubric_title,
+        total_points: result.total_points,
+        total_score: result.total_score,
+        percentage: result.total_points ? Math.round((result.total_score / result.total_points) * 10000) / 100 : 0,
+        criteria_scores: (result.criteria || []).map((c) => ({
+          id: c.id,
+          name: c.name,
+          max_points: c.max_points,
+          points_awarded: c.points_awarded,
+          score: c.points_awarded,
+          response: c.response,
+          rationale: c.rationale
+        })),
+        yes_no_na_responses: result.yes_no_na_responses || {},
+        metadata: result.metadata || {}
+      }
+
+      const resp = await fetch(`${API_BASE}/generate-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transcript_data: transcriptPayload,
+          score_data: scorePayload
+        })
+      })
+
+      if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`)
+      const json = await resp.json()
+
+      // Store only summaries object (overall, agent, client)
+      const summaries = json.summaries || json
+      setFinalReport(summaries)
     } catch (e) {
       const errorMsg = e?.message || 'Final report generation failed'
-      // Check if it's the "scoring required" error
-      if (errorMsg.includes('Scoring must be completed first') || errorMsg.includes('400')) {
-        setError('Please score the transcript first using "Score Transcript" button before generating report.')
-      } else {
-        setError(errorMsg)
-      }
+      setError(errorMsg)
     } finally {
       setIsFinalizing(false)
     }
@@ -577,19 +553,20 @@ function App() {
     return Math.round((result.total_score / result.total_points) * 100)
   }, [result])
 
-  // Get color based on score percentage
+  // Get color based on overall score percentage (0–100)
   const getScoreColor = React.useCallback((scorePercent) => {
-    if (scorePercent >= 80) return '#22c55e' // green
-    if (scorePercent >= 60) return '#f59e0b' // orange
-    return '#ef4444' // red
+    if (scorePercent > 75) return '#22c55e' // green for > 75
+    if (scorePercent >= 50) return '#f59e0b' // yellow/orange for 50–75
+    return '#ef4444' // red for < 50
   }, [])
 
   const scoreColor = result ? getScoreColor(percent) : '#666'
 
   const criteria = result?.criteria || []
   const canTranscribe = !!audioFile && !isTranscribing
-  const canScore = ((!!transcript && !isReviewing) || (!!textFile && !isReviewing)) && !!dealId && !!clientName && !!salesRep
-  const canFinalize = !!transcript && !isFinalizing && !!dealId && !!clientName && !!salesRep && !!result && result.total_score !== undefined
+  // Scoring now only depends on having a transcript; deal metadata is optional
+  const canScore = (!!transcript && !isReviewing) || (!!textFile && !isReviewing)
+  const canFinalize = !!transcript && !isFinalizing && !!result && result.total_score !== undefined
   const isBusy = isTranscribing || isReviewing || isFinalizing
 
   return (
@@ -598,7 +575,6 @@ function App() {
         <div className="sidebar-header">
           <div className="sidebar-logo-container">
             <img src={logo} alt="Company Logo" className="sidebar-logo" />
-            <div className="sidebar-title">aXtrLabs</div>
           </div>
           <div className="sidebar-subtitle">ReaaEstate Pre-Sales Call Audit System</div>
         </div>
@@ -838,25 +814,10 @@ function App() {
             }
           })
 
-          // Determine Yes/No/NA for each criterion and get color
-          const getScoreLabel = (criterion) => {
-            if (criterion.points_awarded === criterion.max_points) {
-              const rationale = (criterion.rationale || '').toLowerCase()
-              if (rationale.includes('not applicable') || rationale.includes('n/a') || rationale.includes('na')) {
-                return 'NA'
-              }
-              return 'Yes'
-            } else if (criterion.points_awarded === 0) {
-              return 'No'
-            }
-            return 'No'
-          }
-
+          // Determine color for each criterion: 0 = red, >0 = green
           const getScoreColor = (criterion) => {
-            const label = getScoreLabel(criterion)
-            if (label === 'Yes') return '#22c55e' // Green for full score
-            if (label === 'NA') return '#fbbf24' // Yellow for NA
-            return '#ef4444' // Red for 0 score
+            if (!criterion || typeof criterion.points_awarded !== 'number') return '#ef4444'
+            return criterion.points_awarded === 0 ? '#ef4444' : '#22c55e'
           }
 
           const fileName = callData?.call_record || dealData?.deal_id || 'Unknown'
@@ -970,7 +931,6 @@ function App() {
                               {category}
                             </div>
                             {categoryCriteria.map((c, index) => {
-                              const scoreLabel = getScoreLabel(c)
                               const scoreColorValue = getScoreColor(c)
                               return (
                                 <div 
@@ -978,13 +938,32 @@ function App() {
                                   className="rubric-criterion-item"
                                   style={{ gridRow: index + 1, gridColumn: 2 }}
                                 >
-                                  <span className="rubric-criterion-name">{c.name}</span>
-                                  <span 
-                                    className="rubric-criterion-score" 
-                                    style={{ color: scoreColorValue, fontWeight: 700 }}
-                                  >
-                                    {c.points_awarded}
-                                  </span>
+                                  <div className="rubric-criterion-main">
+                                    <button
+                                      type="button"
+                                      className="criterion-toggle-btn"
+                                      onClick={() => setExecutiveExpandedIds(prev => ({
+                                        ...prev,
+                                        [c.id]: !prev[c.id]
+                                      }))}
+                                    >
+                                      <span className="arrow-icon">
+                                        {executiveExpandedIds[c.id] ? '▾' : '▸'}
+                                      </span>
+                                      <span className="rubric-criterion-name">{c.name}</span>
+                                    </button>
+                                    <span 
+                                      className="rubric-criterion-score" 
+                                      style={{ color: scoreColorValue, fontWeight: 700 }}
+                                    >
+                                      {c.points_awarded}
+                                    </span>
+                                  </div>
+                                  {executiveExpandedIds[c.id] && c.rationale && (
+                                    <div className="rubric-criterion-rationale">
+                                      {renderWithBold(c.rationale)}
+                                    </div>
+                                  )}
                                 </div>
                               )
                             })}
@@ -992,39 +971,67 @@ function App() {
                         )
                       ))
                     ) : (
-                      reportData ? (
+                      reportData ? (() => {
+                        const summaries = reportData.summaries || reportData
+                        const overallSummary = summaries.overall_summary
+                        const clientSummary = summaries.client_summary
+                        const agentSummary = summaries.agent_summary
+                        const hasAgentBulletStructure = agentSummary && Array.isArray(agentSummary.well_performed)
+                        return (
                         <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                          {reportData.overall_summary && (
+                          {overallSummary && (
                             <div>
                               <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Overall Summary</h3>
                               <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
-                                {reportData.overall_summary}
+                                {renderWithBold(overallSummary)}
                               </div>
                             </div>
                           )}
-                          {reportData.client_summary && (
+                          {clientSummary && (
                             <div>
                               <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Client Summary</h3>
                               <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
-                                {reportData.client_summary}
+                                {renderWithBold(clientSummary)}
                               </div>
                             </div>
                           )}
-                          {reportData.agent_summary && (
+                          {agentSummary && (
                             <div>
                               <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Agent Summary</h3>
-                              <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
-                                {reportData.agent_summary}
-                              </div>
+                              {hasAgentBulletStructure ? (
+                                <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555' }}>
+                                  <div style={{ marginBottom: '8px' }}>
+                                    <strong>Well Performed:</strong>
+                                    <ul>
+                                      {agentSummary.well_performed.map((item, idx) => (
+                                        <li key={`exec-wp-${idx}`}>{renderWithBold(item)}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                  <div>
+                                    <strong>Areas of Improvement:</strong>
+                                    <ul>
+                                      {(agentSummary.areas_of_improvement || []).map((item, idx) => (
+                                        <li key={`exec-ai-${idx}`}>{renderWithBold(item)}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                  {renderWithBold(agentSummary)}
+                                </div>
+                              )}
                             </div>
                           )}
-                          {!reportData.overall_summary && !reportData.client_summary && !reportData.agent_summary && (
+                          {!overallSummary && !clientSummary && !agentSummary && (
                             <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
                               No summaries available for this call.
                             </div>
                           )}
                         </div>
-                      ) : (
+                        )
+                      })() : (
                         <div style={{ padding: '40px', textAlign: 'center', color: '#999' }}>
                           No summaries available for this call.
                         </div>
@@ -1231,7 +1238,7 @@ function App() {
 
             <div className="charts-section">
               <div className="chart-card scrollable-section">
-                <div className="chart-title">Main Categories Average (Points)</div>
+                <div className="chart-title">Main Parameters Average (Points)</div>
                 <div className="chart-container">
                   {pieChartData && pieChartData.length > 0 ? (
                     <div style={{ display: 'flex', gap: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1297,7 +1304,7 @@ function App() {
               </div>
 
               <div className="chart-card scrollable-section">
-                <div className="chart-title">Subcategories Average (Points)</div>
+                <div className="chart-title">Sub Parameters Average (Points)</div>
                 <div className="chart-container">
                   {barChartData && barChartData.length > 0 ? (
                     <>
@@ -1511,10 +1518,31 @@ function App() {
                 <div className="tile-head">
                   <div>
                     <div className="tile-label">Transcript</div>
-                    <div className="tile-sub">{transcript ? 'Generated from audio or uploaded .txt' : 'No transcript yet'}</div>
+                    <div className="tile-sub">
+                      {transcript ? (
+                        transcriptionMetadata ? (
+                          `Generated from audio • ${transcriptionMetadata.speaker_count} speakers • ${formatTime(transcriptionMetadata.duration)} • ${transcriptionMetadata.language_code?.toUpperCase() || 'Unknown'}`
+                        ) : (
+                          'Generated from audio or uploaded .txt'
+                        )
+                      ) : (
+                        'No transcript yet'
+                      )}
+                    </div>
                   </div>
                 </div>
-                <div className={`transcript-box ${isBusy ? 'skeleton' : ''}`}>{transcript || '—'}</div>
+                <div className={`transcript-box ${isBusy ? 'skeleton' : ''}`} style={{ 
+                  whiteSpace: 'pre-wrap', 
+                  fontFamily: 'monospace',
+                  fontSize: '13px',
+                  lineHeight: '1.6',
+                  maxHeight: '280px', // fixed height with internal scroll to avoid full-page scrolling
+                  overflowY: 'auto',
+                  wordWrap: 'break-word',
+                  overflowWrap: 'break-word'
+                }}>
+                  {transcript || '—'}
+                </div>
               </section>
 
               {finalReport && (
@@ -1522,32 +1550,44 @@ function App() {
                   <section className="tile tile-summary">
                     <div className="tile-label">Overall Summary</div>
                     <div className="summary-content">
-                      <div className="review-text">{finalReport.overall_summary}</div>
-                      {/* SER (Speech Emotion Recognition) using AWS endpoints - COMMENTED OUT */}
-                      {/* {finalReport.call_emotion && (
-                        <div className="emotion-section">
-                          <div className="emotion-header">
-                            <div className="emotion-label">Call Emotion:</div>
-                            <div className={`emotion-badge emotion-${finalReport.call_emotion.toLowerCase().replace(/\s+/g, '-')}`}>
-                              {finalReport.call_emotion}
-                            </div>
-                          </div>
-                        </div>
-                      )} */}
+                      <div className="review-text">{renderWithBold(finalReport.overall_summary)}</div>
                     </div>
                   </section>
 
                   <section className="tile tile-summary">
                     <div className="tile-label">Agent Summary</div>
                     <div className="summary-content">
-                      <div className="review-text">{finalReport.agent_summary}</div>
+                      {finalReport.agent_summary && Array.isArray(finalReport.agent_summary.well_performed) ? (
+                        <>
+                          <div className="review-text">
+                            <strong>Well Performed:</strong>
+                            <ul>
+                              {finalReport.agent_summary.well_performed.map((item, idx) => (
+                                <li key={`wp-${idx}`}>{renderWithBold(item)}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div className="review-text" style={{ marginTop: '12px' }}>
+                            <strong>Areas of Improvement:</strong>
+                            <ul>
+                              {(finalReport.agent_summary.areas_of_improvement || []).map((item, idx) => (
+                                <li key={`ai-${idx}`}>{renderWithBold(item)}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="review-text">
+                          {renderWithBold(finalReport.agent_summary || 'No agent summary available.')}
+                        </div>
+                      )}
                     </div>
                   </section>
 
                   <section className="tile tile-summary">
                     <div className="tile-label">Client Summary</div>
                     <div className="summary-content">
-                      <div className="review-text">{finalReport.client_summary}</div>
+                      <div className="review-text">{renderWithBold(finalReport.client_summary)}</div>
                     </div>
                   </section>
                 </>
@@ -1583,27 +1623,10 @@ function App() {
                 }
               })
 
-              // Determine Yes/No/NA for each criterion and get color
-              const getScoreLabel = (criterion) => {
-                if (criterion.points_awarded === criterion.max_points) {
-                  // Could be Yes or NA - check rationale or default to Yes
-                  const rationale = (criterion.rationale || '').toLowerCase()
-                  if (rationale.includes('not applicable') || rationale.includes('n/a') || rationale.includes('na')) {
-                    return 'NA'
-                  }
-                  return 'Yes'
-                } else if (criterion.points_awarded === 0) {
-                  return 'No'
-                }
-                // Fallback - if partial points, treat as No
-                return 'No'
-              }
-
+              // Determine color for each criterion in Call Audit: 0 = red, >0 = green
               const getScoreColor = (criterion) => {
-                const label = getScoreLabel(criterion)
-                if (label === 'Yes') return '#22c55e' // Green for full score
-                if (label === 'NA') return '#fbbf24' // Yellow for NA
-                return '#ef4444' // Red for 0 score
+                if (!criterion || typeof criterion.points_awarded !== 'number') return '#ef4444'
+                return criterion.points_awarded === 0 ? '#ef4444' : '#22c55e'
               }
 
               const fileName = audioFile?.name || textFile?.name || `${dealId || 'Unknown'} ${salesRep || 'Unknown'}`
@@ -1715,7 +1738,6 @@ function App() {
                                   {category}
                                 </div>
                                 {categoryCriteria.map((c, index) => {
-                                  const scoreLabel = getScoreLabel(c)
                                   const scoreColorValue = getScoreColor(c)
                                   return (
                                     <div 
@@ -1723,13 +1745,32 @@ function App() {
                                       className="rubric-criterion-item"
                                       style={{ gridRow: index + 1 }}
                                     >
-                                      <span className="rubric-criterion-name">{c.name}</span>
-                                      <span 
-                                        className="rubric-criterion-score"
-                                        style={{ color: scoreColorValue, fontWeight: 700 }}
-                                      >
-                                        {c.points_awarded}
-                                      </span>
+                                      <div className="rubric-criterion-main">
+                                        <button
+                                          type="button"
+                                          className="criterion-toggle-btn"
+                                          onClick={() => setAuditExpandedIds(prev => ({
+                                            ...prev,
+                                            [c.id]: !prev[c.id]
+                                          }))}
+                                        >
+                                          <span className="arrow-icon">
+                                            {auditExpandedIds[c.id] ? '▾' : '▸'}
+                                          </span>
+                                          <span className="rubric-criterion-name">{c.name}</span>
+                                        </button>
+                                        <span 
+                                          className="rubric-criterion-score"
+                                          style={{ color: scoreColorValue, fontWeight: 700 }}
+                                        >
+                                          {c.points_awarded}
+                                        </span>
+                                      </div>
+                                      {auditExpandedIds[c.id] && c.rationale && (
+                                        <div className="rubric-criterion-rationale">
+                                          {renderWithBold(c.rationale)}
+                                        </div>
+                                      )}
                                     </div>
                                   )
                                 })}

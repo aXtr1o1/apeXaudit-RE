@@ -4,7 +4,7 @@ total_points: 100
 criteria:
   - id: greeting_intro
     name: "Greeting & Introduced Self"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate must greet the customer on time (within 3 seconds) AND introduce themselves relevantly to the customer. Must greet promptly with appropriate greeting (e.g., 'Good Morning', 'Hello', etc.) AND introduce with name and company AND confirm speaking with correct customer by asking for name or confirming customer name. Look for ALL of these: immediate greeting after call connects (within 3 seconds), clear self-introduction with name and company, confirmation of customer name, professional and courteous tone. Score 'no' if ANY of these are missing: greeting is delayed beyond 3 seconds, introduction is missing or unclear, customer name not confirmed, or agent jumps straight into business. Partial fulfillment = 'no'. If not applicable for the call context, score 'na'."
+    description: "Associate to greet the customer on time (within 3 seconds) and introduce self relevantly to the customer."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Prompt greeting", "Clear self-introduction with name", "Confirmed or asked for customer name", "Professional and courteous"] }
@@ -13,7 +13,7 @@ criteria:
 
   - id: brand_intro
     name: "Brand Intro"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate must introduce the brand name to the customer. Must mention the company name clearly AND use a positive and enthusiastic tone AND establish credibility as a real estate developer. Acceptable variations: 'Adityaram Property', 'Adithiram Property', 'Adityaram Properties', 'Adithiram Properties', 'Adityaram', or 'Adithiram'. Look for ALL of these: brand name clearly mentioned (any acceptable variation), positive tone when mentioning brand, establishing company credibility, enthusiastic delivery. Score 'yes' ONLY if brand name is clearly mentioned. Score 'no' if brand name is not mentioned, or ANY aspect is missing. If not applicable for the call context, score 'NA'."
+    description: "Introducing the brand name to the customer with pride."
     max_points: 3
     levels:
       - { label: "Yes", points: 3, descriptors: ["Brand name clearly mentioned (any acceptable variation)", "Positive and proud tone", "Established credibility", "Enthusiastic delivery"] }
@@ -22,7 +22,7 @@ criteria:
 
   - id: purpose_of_call
     name: "Purpose of Call"
-    description: "Associate must inform the customer the purpose of why he/she has called the customer. Must clearly explain why they are calling and the connection to customer's enquiry or interest. Look for: explicit or clear statement of call purpose (e.g., 'received your enquiry', 'calling about your interest', 'following up on your enquiry'), explanation of call objective, connection to customer's initial interest or enquiry. Score 'no' if purpose is unclear, not mentioned, or agent assumes customer knows why they're calling without explanation.  If not applicable for the call context, score 'NA'."
+    description: "Associate to inform the purpose why he/she has called the customer."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Clear statement of call purpose", "Explained call objective", "Connected to customer enquiry or interest", "Customer understands why agent called"] }
@@ -31,7 +31,7 @@ criteria:
 
   - id: reaching_decision_maker
     name: "Reaching Decision Maker/RPC"
-    description: "Associate must reach Decision Maker/RPC (Right Person to Contact) for better conversation. Must confirm speaking with the right person (decision maker) or right person to contact. Look for: confirmation of customer name or identity (e.g., asking 'Am I speaking to [name]?', confirming customer responded 'Yes'), verification of decision-making authority or confirmation of correct contact person. Accept simple confirmation like customer saying 'Yes' when associate asks if they're speaking to the right person. Score 'yes' if associate confirms customer identity or gets confirmation they're speaking to the right person. Score 'no' if associate doesn't verify customer identity at all, speaks to wrong person, or doesn't confirm contact details."
+    description: "Reaching Decision Maker/RPC for the better conversation with the customer."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Confirmed customer identity or name", "Got confirmation they're speaking to right person", "Verified decision maker status or correct contact", "Customer confirmed they are the right person"] }
@@ -40,7 +40,7 @@ criteria:
 
   - id: effective_probing
     name: "Effective Probing"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate must effectively probe the customer need and want and always ask open-ended probing questions. Must use OPEN-ENDED questions to understand customer requirements. Must ask about MULTIPLE key areas: budget, size preference, purpose (own/investment), timeline, decision-making process, location preference. Should use questions starting with 'what', 'how', 'why', 'tell me about', 'can you describe', or similar open-ended formats. Must ask multiple probing questions throughout the call to understand customer needs deeply. Score 'yes' ONLY if associate asks about MULTIPLE key areas (at least budget, timeline, and purpose) using open-ended questions AND digs deeper into customer needs. Score 'no' if only closed-ended questions used, insufficient probing, missing key areas (budget, timeline, purpose), associate doesn't dig deeper into customer needs, or ANY requirement is missing. Partial fulfillment = 'no'.  If not applicable for the call context, score 'NA'." 
+    description: "Associate to effectively probe the customer need and want and always ask open ended probing questions."
     max_points: 12
     levels:
       - { label: "Yes", points: 12, descriptors: ["Asked about budget and size", "Multiple open-ended questions", "Probed budget, size, purpose, timeline", "Asked about decision-making process", "Dug deeper into customer needs", "Used open-ended question formats"] }
@@ -49,7 +49,7 @@ criteria:
 
   - id: project_knowledge
     name: "Project Knowledge"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate's knowledge on all the projects ongoing in the company for better pitching. Must demonstrate knowledge of Adityaram Empire project and provide information about relevant areas: location (Kelambakkam, OMR, Pudupakkam area), project details (Empire Phase 2, land extent, amenities, number of plots), plot sizes available, pricing information, location directions or landmarks, key features (lake view, water availability, amenities), approval status. Look for: accurate location details, correct project information, accurate plot sizes and pricing, location directions or landmarks mentioned, features and amenities discussed, approval status mentioned. Score 'yes' ONLY if demonstrate knowledge across relevant areas with accurate information. Score 'no' if associate provides incorrect information, seems uncertain about project details, cannot discuss project comprehensively, gives vague or incorrect details, or covers insufficient areas. Partial fulfillment = 'no'.  If not applicable for the call context, score 'NA'."
+    description: "Associate’s knowledge on the project should be accurate and aligned with the official project reckoner (empire_extracted_data.json) for Adityaram Empire. For this parameter only, validate project details (location, approvals, plot sizes, pricing, amenities and key USPs) said by the associate against the reckoner; critical mismatches or false information should lead to a 'No'."
     max_points: 12
     levels:
       - { label: "Yes", points: 12, descriptors: ["Accurate location details", "Correct project details", "Accurate plot sizes and pricing", "Location directions or landmarks mentioned", "Features and amenities discussed", "Approval status mentioned or implied"] }
@@ -58,7 +58,7 @@ criteria:
 
   - id: objection_handling
     name: "Objection Handling"
-    description: "Associate should handle customer objections when they arise. Must acknowledge objections (budget, location, timing, price, etc.) and attempt to address them. Look for: acknowledgment of objections, attempts to provide information or address concerns, maintaining a positive or neutral attitude, not being defensive or dismissive. Score 'yes' if associate acknowledges objections and makes a reasonable attempt to address them, even if not all objections are fully resolved. Score 'no' if associate completely avoids objections, becomes defensive or dismissive, or makes no attempt to address customer concerns. If not applicable for the call context (no objections raised), score 'NA'."
+    description: "Handling objections with the customer confidently."
     max_points: 12
     levels:
       - { label: "Yes", points: 12, descriptors: ["Acknowledged objections confidently", "Provided relevant facts", "Addressed concerns directly", "Checked if resolved", "Maintained positive attitude", "Not defensive"] }
@@ -67,7 +67,7 @@ criteria:
 
   - id: follow_up
     name: "Follow Up"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate must keep a good track and follow up with the interested/opportunity customer. Must follow up with interested/opportunity customers effectively. Must ask for site visit or next steps AND get alternative contact details (phone number, location) AND ask about visit timing or schedule appointment AND confirm WhatsApp or communication method for sharing project details AND track customer interest level AND commit to follow up. Should mention booking advance or payment method if applicable. Look for ALL of these: asked for site visit or next steps, got alternative contacts, asked about visit timing or scheduled appointment, confirmed communication method for sharing details, tracked customer interest, committed to follow up. Score 'yes' ONLY if associate demonstrates MULTIPLE follow-up actions including site visit request, alternative contacts, and commitment. Score 'no' if no follow-up plan, doesn't ask for site visit, doesn't track interest, no next steps defined, doesn't commit to follow up with interested customers, or ANY requirement is missing. Partial fulfillment = 'no'. If not applicable for the call context, score 'NA'."
+    description: "Keep a good track and follow up with the interested / opportunity customer."
     max_points: 12
     levels:
       - { label: "Yes", points: 12, descriptors: ["Asked for site visit or next steps", "Got alternative contacts", "Asked about visit timing or scheduled appointment", "Mentioned booking advance if applicable", "Confirmed communication method for sharing details", "Tracked customer interest", "Committed to follow up"] }
@@ -76,7 +76,7 @@ criteria:
 
   - id: call_control
     name: "Call Control"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Ownership of the call to be taken from associate side, there must be always a two-way conversation with the customer. Associate must take ownership of the call AND maintain a two-way conversation. Must guide conversation flow appropriately AND ask questions and listen to responses AND maintain balanced dialogue (not monologue) AND make appropriate transitions between topics AND keep call focused on objectives AND engage customer throughout. Look for ALL of these: associate guiding conversation flow, asking questions and listening to responses, balanced dialogue (not monologue), appropriate transitions between topics, keeping call focused on objectives, engaging customer throughout. Score 'yes' ONLY if associate demonstrates ownership AND two-way conversation AND balanced dialogue. Score 'no' if associate talks too much without listening, loses control of conversation, doesn't engage customer, conversation becomes one-sided, or ANY aspect is missing. Partial fulfillment = 'no'.  If not applicable for the call context, score 'NA'."
+    description: "Ownership of the call to be taken from agent side; there must always be a two-way conversation with the customer."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["Agent took ownership", "Two-way conversation", "Balanced dialogue", "Guided flow appropriately", "Engaged customer", "Focused on objectives"] }
@@ -94,7 +94,7 @@ criteria:
 
   - id: enthusiasm
     name: "Enthusiasm"
-    description: "Call should be energetic or with an intent enough to convince the customer and to make the conversation interesting. Associate must show some energy level throughout, excitement about product/project, engaging and interesting delivery, ability to generate customer interest, positive and upbeat tone, passion in voice. Look for: some energy level throughout, excitement about product/project, engaging and interesting delivery, ability to generate customer interest, positive and upbeat tone, passion in voice. Score 'no' if associate sounds bored, monotone, disinterested, low energy, or fails to make conversation engaging. "
+    description: "Call should always be energetic enough to convince the customer and to make the conversation interesting."
     max_points: 3
     levels:
       - { label: "Yes", points: 3, descriptors: ["High energy throughout", "Excited about product", "Engaging delivery", "Generated interest", "Upbeat tone", "Passionate"] }
@@ -103,7 +103,7 @@ criteria:
 
   - id: active_listening
     name: "Active Listening"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate should listen to the customer without interruption and not make the customer repeat what he spoke. In case associate didn't listen what customer spoke, he/she should apologize to repeat. Associate must acknowledge customer responses AND ask relevant follow-up questions based on what customer said AND not request unnecessary repetition AND reference what customer said earlier. Look for ALL of these: no interruptions while customer speaks, acknowledgment of customer responses, relevant follow-up questions based on what customer said, no requests for repetition (unless with apology), associate references what customer said earlier. Score 'yes' ONLY if associate demonstrates ALL aspects: no interruptions, acknowledges responses, asks relevant follow-ups, references earlier statements. Score 'no' if associate interrupts frequently, makes customer repeat without apology, doesn't acknowledge responses, asks questions that ignore what customer said, shows they weren't listening, or ANY aspect is missing. Partial fulfillment = 'no'."
+    description: "Associate should always listen to the customer without interruption and not make the customer repeat what he spoke; in case the associate didn’t listen to what the customer spoke, he/she should apologize and ask to repeat."
     max_points: 3
     levels:
       - { label: "Yes", points: 3, descriptors: ["No interruptions", "Acknowledged responses", "Relevant follow-ups", "No unnecessary repetition", "Referenced earlier statements", "Apologized if needed"] }
@@ -112,7 +112,7 @@ criteria:
 
   - id: confidence
     name: "Confidence"
-    description: "Throughout the call, associate should reflect confident without bumbling in call. Associate must have confident tone throughout, no hesitation in responses, clear and decisive answers, no stuttering or fumbling, certainty in knowledge, professional assertiveness. Look for: confident tone throughout, no hesitation in responses, clear and decisive answers, no stuttering or fumbling, certainty in knowledge, professional assertiveness. Score 'no' if associate hesitates frequently, stutters or fumbles, sounds uncertain, lacks confidence in answers, or appears nervous throughout the call."
+    description: "Throughout the call associate should reflect confidence without bumbling in the call."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["Confident tone throughout", "No hesitation", "Clear and decisive", "No stuttering", "Certain in knowledge", "Professional assertiveness"] }
@@ -121,7 +121,7 @@ criteria:
 
   - id: professional
     name: "Professional"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate should be professional in call. Avoid unprofessional words like mm, han, ah, etc. Avoid coughing, snoring, background noise in call. Place the call on hold or mute if required. Associate must use professional language. Look for ALL of these: no filler words (mm, han, ah, uh, hmm), clean audio (no background noise), professional language, appropriate use of hold/mute when needed, no unprofessional sounds. Score 'yes' ONLY if associate demonstrates ALL aspects: no filler words, clean audio, professional language, appropriate handling. Score 'no' if excessive filler words, background noise, coughing/snoring heard, unprofessional language, inappropriate handling of interruptions, or ANY aspect is missing. Partial fulfillment = 'no'."
+    description: "Associate **strictly** should be professional in call, avoid unprofessional words like mm, han, ah…, uh, avoid coughing, snoring and background noise in call. Place the call on hold or mute if required."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["No filler words (mm/han/ah)", "Clean audio", "Professional language", "Appropriate hold/mute use", "No background noise", "No unprofessional sounds"] }
@@ -130,7 +130,7 @@ criteria:
 
   - id: language_grammar
     name: "Language and Grammar"
-    description: "Words and sentences selected by associate should be appropriate and reflect professionalism. Associate must use proper grammar usage, appropriate vocabulary, professional word choice, clear sentence structure, no slang or casual language inappropriately used, respectful language. Look for: proper grammar usage, appropriate vocabulary, professional word choice, clear sentence structure, no slang or casual language inappropriately used, respectful language. Score 'no' if poor grammar, inappropriate word choice, unprofessional vocabulary, unclear sentences, or use of inappropriate slang."
+    description: "Words and sentences selected by the associate should be appropriate and reflect professionalism."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["Proper grammar", "Appropriate vocabulary", "Professional word choice", "Clear sentences", "Respectful language", "No inappropriate slang"] }
@@ -139,7 +139,7 @@ criteria:
 
   - id: clarity_speech
     name: "Clarity of Speech"
-    description: "There should always be clarity in speech. Associate should avoid rushing on call. Rate of speech to be balanced in call - not too fast, not too slow. Must have clear enunciation, balanced pace, easy to understand, appropriate speed, no rushing, no mumbling. Look for: clear enunciation, balanced pace, easy to understand, appropriate speed, no rushing, no mumbling. Score 'no' if speech is unclear, too fast (rushing), too slow, mumbling, or difficult to understand."
+    description: "There should be clarity in speech; associate should avoid rushing on call and the rate of speech should be balanced in the call. Minor mistakes is acceptable upto 20%.
     max_points: 4
     levels:
       - { label: "Yes", points: 4, descriptors: ["Clear enunciation", "Balanced pace", "Easy to understand", "Appropriate speed", "No rushing", "No mumbling"] }
@@ -148,7 +148,7 @@ criteria:
 
   - id: tone_voice
     name: "Tone and Voice Modulation"
-    description: "Tone and voice modulation to be controlled by associate in call. Associate must have appropriate tone (friendly yet professional), effective voice modulation to emphasize key points, engaging vocal delivery, variation in pitch and pace for emphasis, professional yet warm tone. Look for: appropriate tone (friendly yet professional), effective voice modulation to emphasize key points, engaging vocal delivery, variation in pitch and pace for emphasis, professional yet warm tone. Score 'no' if monotone, inappropriate tone, no voice modulation, flat delivery, or tone doesn't match context."
+    description: "Tone and voice modulation to be controlled by associate in call."
     max_points: 4
     levels:
       - { label: "Yes", points: 4, descriptors: ["Appropriate tone", "Effective modulation", "Engaging delivery", "Variation in pitch/pace", "Professional yet warm", "Emphasized key points"] }
@@ -157,7 +157,7 @@ criteria:
 
   - id: thanking_customer
     name: "Thanking Customer"
-    description: "Associate must thank the customer for spending the time if applicable. Must express genuine appreciation, thank for time, thank for enquiry/interest, appropriate timing of thanks. Look for: genuine appreciation expressed, thanking for time, thanking for enquiry/interest, appropriate timing of thanks. Score 'no' if no thanks given, insincere thanks, or inappropriate timing. Use 'NA' if call ended abruptly or customer was rude."
+    description: "Thank the customer for spending the time if applicable."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Genuine appreciation", "Thanked for time", "Thanked for enquiry", "Appropriate timing"] }
@@ -166,7 +166,7 @@ criteria:
 
   - id: closing_script
     name: "Closing Script"
-    description: "STRICT REQUIREMENT: ALL of the following must be present for 'yes'. Associate must follow proper closing script with brand name. CORE REQUIREMENT: Opening AND closing of the call must include brand name (Adityaram Property, Adithiram Property, or Adityaram/Adithiram). Closing should include a positive closing statement with brand name (e.g., 'Thank you for choosing Adityaram Property', 'Thank you for choosing Adithiram Properties'). Additional elements (confirmation of communication method for sharing information like WhatsApp, mention of booking advance or next steps) are good but not mandatory if brand name is present in both opening and closing. Look for: brand name mentioned in BOTH opening AND closing (this is the primary requirement), positive closing statement, proper closing script. Accept variations like 'Adithiram Property', 'Adityaram Property', 'Adithiram Properties' - all are valid. Score 'yes' ONLY if brand name is clearly mentioned in BOTH opening AND closing with a positive closing statement. Score 'no' if brand name is missing in opening OR closing, or if there's no proper closing statement. Missing either opening or closing brand mention = 'no'. Partial fulfillment = 'no'."
+    description: "Follow proper closing script with brand name; opening and closing of the call must have brand name."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Brand name in BOTH opening AND closing", "Positive closing statement with brand name", "Proper closing script", "Acceptable variations of brand name (Adityaram/Adithiram Property/Properties)"] }
