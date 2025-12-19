@@ -1,30 +1,72 @@
 """
-Audio transcription service using ElevenLabs API - Improved Version
-Key improvements:
-1. Better speaker diarization with language-aware processing
-2. Enhanced timing accuracy with segment grouping
-3. Better error handling and validation
+Audio transcription service using Soniox API.
+Key behaviours:
+1. Speaker diarization with language-aware processing (via Soniox)
+2. Timing accuracy with segment grouping
+3. Robust error handling and validation
 4. Post-processing for speaker consistency
 """
 
 import logging
+import time
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import requests
+import re
 
-from .config import ELEVENLABS_API_KEY, ELEVENLABS_TRANSCRIPTION_URL, ELEVENLABS_MODEL_ID
+from .config import SONIOX_API_KEY, SONIOX_API_BASE_URL, SONIOX_MODEL_ID
 
 logger = logging.getLogger(__name__)
 
 
-def merge_consecutive_speaker_segments(segments: List[Dict[str, Any]], 
-                                       time_threshold: float = 0.5) -> List[Dict[str, Any]]:
+def _clean_unicode(text: str) -> str:
+    """Common unicode sanitization without stripping spaces."""
+    if not text:
+        return ""
+    try:
+        # Remove replacement chars
+        text = text.replace("\ufffd", "")
+        # Remove zero-width / directional markers
+        text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text)
+        # Ensure valid UTF-8
+        text = text.encode("utf-8", errors="ignore").decode("utf-8")
+        # Drop any invalid codepoints
+        text = "".join(char for char in text if ord(char) < 0x110000)
+    except (UnicodeEncodeError, UnicodeDecodeError) as e:
+        logger.warning(f"Encoding error while sanitizing text: {e}")
+        try:
+            text = text.encode("ascii", errors="ignore").decode("ascii")
+        except Exception:
+            text = ""
+    return text
+
+
+def sanitize_text(text: str) -> str:
     """
-    Merge consecutive segments from the same speaker that are close together.
+    Sanitize text for full transcripts (safe to trim leading/trailing spaces).
+    """
+    if not text:
+        return ""
+    return _clean_unicode(text).strip()
+
+
+def sanitize_token_text(text: str) -> str:
+    """
+    Sanitize Soniox token text **without** stripping leading/trailing spaces.
+    Token strings already encode intra-word spacing (e.g., \" மே\", \" ம\") and
+    stripping would break Tamil word boundaries in the UI.
+    """
+    if not text:
+        return ""
+    return _clean_unicode(text)
+
+
+def merge_consecutive_speaker_segments(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Merge consecutive segments from the same speaker, regardless of time gap.
     
     Args:
         segments: List of speaker segments
-        time_threshold: Maximum gap in seconds to merge (default 0.5s)
         
     Returns:
         Merged list of segments
@@ -36,12 +78,13 @@ def merge_consecutive_speaker_segments(segments: List[Dict[str, Any]],
     current = segments[0].copy()
     
     for next_seg in segments[1:]:
-        # Check if same speaker and close timing
-        if (current["speaker"] == next_seg["speaker"] and 
-            next_seg["start_time"] - current["end_time"] <= time_threshold):
-            # Merge segments
+        # If the next segment is from the same speaker, always merge it so that
+        # UI display does not split continuous speaker turns into multiple rows.
+        if current["speaker"] == next_seg["speaker"]:
+            # Merge segments and sanitize merged text
             current["end_time"] = next_seg["end_time"]
-            current["text"] = current["text"].strip() + " " + next_seg["text"].strip()
+            merged_text = current["text"].strip() + " " + next_seg["text"].strip()
+            current["text"] = sanitize_text(merged_text)
         else:
             # Save current and start new
             merged.append(current)
@@ -85,11 +128,11 @@ def normalize_speaker_labels(segments: List[Dict[str, Any]]) -> List[Dict[str, A
     return normalized
 
 
-async def transcribe_audio(audio_file_path: Path, 
+async def transcribe_audio(audio_file_path: Path,
                            merge_threshold: float = 0.5,
                            normalize_speakers: bool = True) -> Dict[str, Any]:
     """
-    Transcribe audio using ElevenLabs with improved speaker diarization.
+    Transcribe audio using Soniox with speaker diarization.
     
     Args:
         audio_file_path: Path to the audio file
@@ -108,167 +151,170 @@ async def transcribe_audio(audio_file_path: Path,
     Raises:
         ValueError: If API key is not set or transcription fails
     """
-    if not ELEVENLABS_API_KEY:
-        raise ValueError("ELEVENLABS_API_KEY environment variable is not set")
-    
+    if not SONIOX_API_KEY:
+        raise ValueError("SONIOX_API_KEY environment variable is not set")
+
     logger.info(f"Transcribing audio file: {audio_file_path}")
-    
+
     # Validate file exists and is readable
     if not audio_file_path.exists():
         raise ValueError(f"Audio file not found: {audio_file_path}")
-    
+
     file_size = audio_file_path.stat().st_size
     logger.info(f"Audio file size: {file_size / (1024*1024):.2f} MB")
-    
-    # Read audio file
-    with open(audio_file_path, "rb") as audio_file:
-        audio_data = audio_file.read()
-    
-    # Prepare request headers
-    headers = {
-        "xi-api-key": ELEVENLABS_API_KEY
-    }
-    
-    # Detect audio format from extension
-    audio_format_map = {
-        '.mp3': 'audio/mpeg',
-        '.wav': 'audio/wav',
-        '.m4a': 'audio/mp4',
-        '.ogg': 'audio/ogg',
-        '.flac': 'audio/flac'
-    }
-    audio_format = audio_format_map.get(
-        audio_file_path.suffix.lower(), 
-        'audio/mpeg'
-    )
-    
-    # Prepare multipart form data
-    files = {
-        "file": (audio_file_path.name, audio_data, audio_format)
-    }
-    
-    # Configure API request for best diarization results
-    # Note: diarize parameter should be string "true" or boolean True
-    # num_speakers can help if known, but auto-detection works well too
-    # 
-    # LANGUAGE SETTING:
-    # - Using language_code "en" (English) to force English transcription
-    # - This will attempt to transcribe all audio as English
-    data = {
-        "model_id": ELEVENLABS_MODEL_ID,
-        "response_format": "verbose_json",
-        "diarize": "true",  # Enable speaker diarization
-        "language_code": "en"  # Force English transcription
-    }
-    
-    logger.info(f"Request parameters: model_id={data['model_id']}, diarize={data['diarize']}, response_format={data['response_format']}, language_code={data['language_code']}")
-    
+
+    # --- Soniox async STT flow: upload file -> create transcription -> poll -> fetch tokens ---
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {SONIOX_API_KEY}"
+
     try:
-        # Make API request to ElevenLabs
-        logger.info("Sending transcription request to ElevenLabs API...")
-        response = requests.post(
-            ELEVENLABS_TRANSCRIPTION_URL,
-            headers=headers,
-            files=files,
-            data=data,
-            timeout=600  # 10 minute timeout for long audio files
+        # 1) Upload audio file to get file_id
+        logger.info("Uploading audio file to Soniox ...")
+        with open(audio_file_path, "rb") as f:
+            upload_res = session.post(
+                f"{SONIOX_API_BASE_URL}/v1/files",
+                files={"file": f},
+                timeout=600,
+            )
+        upload_res.raise_for_status()
+        upload_json = upload_res.json()
+        file_id = upload_json.get("id")
+        if not file_id:
+            raise ValueError(f"Soniox upload did not return file id: {upload_json}")
+        logger.info("Soniox file_id: %s", file_id)
+
+        # 2) Build config for transcription
+        # Configuration tuned for in‑person review calls:
+        # - Strong language hints (Tamil + English) so the model does not confuse speakers
+        #   when code‑switching.
+        # - Speaker diarization explicitly enabled.
+        config: Dict[str, Any] = {
+                                    "model": SONIOX_MODEL_ID,
+                                    "language_hints": ["en", "ta"],
+                                    "enable_language_identification": True,
+                                    "enable_speaker_diarization": True,
+                                    "context": {
+                                        "general": [
+                                            {"key": "domain", "value": "Real estate"},
+                                            {"key": "topic", "value": "Property review conversation"},
+                                            {"key": "speakers", "value": "Agent and customer"},
+                                            {"key": "language", "value": "Tamil with English words or completely English"}
+                                        ],
+                                        "text": "In-person real estate review conversation between two speakers "
+                                                "(agent and customer), both in Tamil with some English words, or else completely in English. "
+                                                "Clearly separate the two speakers when performing speaker diarization."
+                                                "As it is a recorded call, some words can lead to mistranscription, hear the audio carefully and provide the accurate transcription."
+                                    },
+                                    "client_reference_id": str(audio_file_path.name),
+                                    "file_id": file_id,
+                                }
+
+        logger.info("Creating Soniox transcription with config: %s", config)
+        create_res = session.post(
+            f"{SONIOX_API_BASE_URL}/v1/transcriptions",
+            json=config,
+            timeout=600,
         )
-        
-        response.raise_for_status()
-        result = response.json()
-        
-        logger.info("✓ Transcription completed successfully")
-        logger.info(f"API Response keys: {list(result.keys())}")
-        
-        # Log full response structure for debugging (truncated to avoid spam)
-        logger.info(f"Full API response (first 1000 chars): {str(result)}")
-        
-        # Extract transcription data - try multiple possible locations for segments
-        full_transcript = result.get("text", "")
-        
-        # Try different possible keys for segments/words
-        segments = result.get("segments") or []
-        words = result.get("words") or []
-        
-        logger.info(f"Found segments: {len(segments) if segments else 0}, words: {len(words) if words else 0}")
-        
-        # If we have words instead of segments, convert words to segments
-        # Words have speaker_id, segments should have speaker
-        if not segments and words and len(words) > 0:
-            logger.info("Converting words array to segments format")
-            # Group consecutive words from same speaker into segments
-            segments = []
-            current_segment = None
-            
-            for word in words:
-                word_text = word.get("text", "").strip()
-                word_start = float(word.get("start", 0.0))
-                word_end = float(word.get("end", 0.0))
-                speaker_id = word.get("speaker_id") or word.get("speaker") or "UNKNOWN"
-                
-                if current_segment is None or current_segment.get("speaker") != speaker_id:
-                    # Start new segment
-                    if current_segment is not None:
-                        segments.append(current_segment)
-                    current_segment = {
-                        "speaker": speaker_id,
-                        "start": word_start,
-                        "end": word_end,
-                        "text": word_text
-                    }
-                else:
-                    # Continue current segment
-                    current_segment["end"] = word_end
-                    current_segment["text"] += " " + word_text
-            
-            # Add last segment
-            if current_segment is not None:
-                segments.append(current_segment)
-            
-            logger.info(f"Converted {len(words)} words into {len(segments)} segments")
-        
-        # If segments is not a list, try to extract it from nested structure
-        if not isinstance(segments, list):
-            if isinstance(segments, dict):
-                segments = segments.get("segments", [])
+        create_res.raise_for_status()
+        create_json = create_res.json()
+        transcription_id = create_json.get("id")
+        if not transcription_id:
+            raise ValueError(f"Soniox create_transcription did not return id: {create_json}")
+        logger.info("Soniox transcription_id: %s", transcription_id)
+
+        # 3) Poll until transcription is completed
+        logger.info("Waiting for Soniox transcription to complete ...")
+        while True:
+            status_res = session.get(
+                f"{SONIOX_API_BASE_URL}/v1/transcriptions/{transcription_id}",
+                timeout=60,
+            )
+            status_res.raise_for_status()
+            status_json = status_res.json()
+            status = status_json.get("status")
+            if status == "completed":
+                break
+            if status == "error":
+                raise ValueError(
+                    f"Soniox transcription error: {status_json.get('error_message', 'Unknown error')}"
+                )
+            time.sleep(1)
+
+        # 4) Fetch final transcript tokens
+        logger.info("Fetching Soniox transcript tokens ...")
+        transcript_res = session.get(
+            f"{SONIOX_API_BASE_URL}/v1/transcriptions/{transcription_id}/transcript",
+            timeout=600,
+        )
+        transcript_res.raise_for_status()
+        transcript_json = transcript_res.json()
+        logger.info("Soniox transcript response: %s", transcript_json)
+        tokens: List[Dict[str, Any]] = transcript_json.get("tokens") or []
+        if not tokens:
+            raise ValueError("Soniox transcript response did not contain any tokens")
+
+        logger.info("Received %d tokens from Soniox", len(tokens))
+
+        # 5) Build full transcript text.
+        # Prefer Soniox top-level "text" (already properly spaced), fall back to tokens.
+        full_transcript = sanitize_text(
+            transcript_json.get("text", "")
+            or "".join(
+                sanitize_token_text(tok.get("text", "")) for tok in tokens if tok.get("text")
+            )
+        )
+
+        # 6) Build speaker segments from tokens with timing
+        segments: List[Dict[str, Any]] = []
+        current_seg: Optional[Dict[str, Any]] = None
+
+        for tok in tokens:
+            text = sanitize_token_text(tok.get("text", ""))
+            if not text:
+                continue
+
+            speaker = tok.get("speaker", "UNKNOWN")
+
+            # Soniox tokens may expose timing as seconds (start_time/end_time)
+            # or milliseconds (start_ms/end_ms). Prefer seconds; fall back to ms/1000.
+            raw_start = tok.get("start_time")
+            if raw_start is None:
+                raw_start = tok.get("start_ms")
+                start = float(raw_start) / 1000.0 if raw_start is not None else 0.0
             else:
-                segments = []
-        
-        logger.info(f"Final segments count: {len(segments)} (type: {type(segments)})")
-        if segments and len(segments) > 0:
-            logger.info(f"First segment sample: {segments[0]}")
-        
-        if not segments or len(segments) == 0:
-            logger.warning("No segments returned by API - checking alternative formats...")
-            # Try to check if there's any timing/speaker info in the response
-            logger.warning(f"Full transcript length: {len(full_transcript)} characters")
-            logger.warning(f"Result structure: {list(result.keys())}")
-            
-            # If we have text but no segments, create a fallback single segment
-            if full_transcript:
-                logger.warning("Creating fallback single segment from transcript text")
-                segments = [{
-                    "text": full_transcript,
-                    "start": 0.0,
-                    "end": 0.0,  # Will be estimated
-                    "speaker": "UNKNOWN"
-                }]
+                start = float(raw_start)
+
+            raw_end = tok.get("end_time")
+            if raw_end is None:
+                raw_end = tok.get("end_ms")
+                end = float(raw_end) / 1000.0 if raw_end is not None else start
             else:
-                return {
-                    "transcription": full_transcript,
-                    "speaker_segments": [],
-                    "language_code": "en",  # Always English
-                    "duration": None,
-                    "speaker_count": 0,
-                    "metadata": {
-                        "file_name": audio_file_path.name,
-                        "file_size_mb": round(file_size / (1024*1024), 2),
-                        "detected_language": result.get("language_code", "unknown")
-                    }
+                end = float(raw_end)
+
+            # Start new segment if speaker changes or gap is large
+            if (
+                current_seg is None
+                or current_seg["speaker"] != speaker
+                or start - current_seg["end_time"] > merge_threshold
+            ):
+                if current_seg is not None:
+                    segments.append(current_seg)
+                current_seg = {
+                    "speaker": speaker,
+                    "start_time": start / 1000.0 if start > 1000 else start,
+                    "end_time": end / 1000.0 if end > 1000 else end,
+                    "text": text,
                 }
-        
-        logger.info(f"Found {len(segments)} raw segments")
-        
+            else:
+                # Append token text directly; Soniox tokens already encode spacing.
+                current_seg["end_time"] = end / 1000.0 if end > 1000 else end
+                current_seg["text"] += text
+
+        if current_seg is not None:
+            segments.append(current_seg)
+
+        logger.info("Initial segments built from tokens: %d", len(segments))
+
         # Convert segments to structured format
         speaker_segments = []
         total_duration = 0.0
@@ -282,10 +328,18 @@ async def transcribe_audio(audio_file_path: Path,
                 f"SPEAKER_UNKNOWN_{idx}"
             )
             
-            # Get timing info with validation
-            start_time = float(segment.get("start", 0.0))
-            end_time = float(segment.get("end", 0.0))
-            segment_text = segment.get("text", "").strip()
+            # Get timing info with validation.
+            # Earlier we stored timings under "start_time"/"end_time" when building
+            # segments from tokens, so prefer those keys and fall back to "start"/"end"
+            # if present (for future compatibility).
+            start_time = float(
+                segment.get("start_time", segment.get("start", 0.0))
+            )
+            end_time = float(
+                segment.get("end_time", segment.get("end", 0.0))
+            )
+            # Sanitize segment text to handle encoding issues, especially for multilingual content
+            segment_text = sanitize_text(segment.get("text", ""))
             
             # Skip empty segments
             if not segment_text:
@@ -314,14 +368,10 @@ async def transcribe_audio(audio_file_path: Path,
         unique_speakers_raw = set(seg["speaker"] for seg in speaker_segments)
         logger.info(f"Detected {len(unique_speakers_raw)} unique speakers")
         
-        # Post-processing: Merge consecutive segments from same speaker
-        if merge_threshold > 0:
-            before_merge = len(speaker_segments)
-            speaker_segments = merge_consecutive_speaker_segments(
-                speaker_segments, 
-                merge_threshold
-            )
-            logger.info(f"Merged segments: {before_merge} → {len(speaker_segments)}")
+        # Post-processing: Merge consecutive segments from same speaker (regardless of gap)
+        before_merge = len(speaker_segments)
+        speaker_segments = merge_consecutive_speaker_segments(speaker_segments)
+        logger.info(f"Merged segments: {before_merge} → {len(speaker_segments)}")
         
         # Normalize speaker labels for readability
         if normalize_speakers:
@@ -343,24 +393,21 @@ async def transcribe_audio(audio_file_path: Path,
         
         # Always use 'en' as language_code (English)
         # Store detected language in metadata for reference
-        api_detected_language = result.get("language_code", "unknown")
         
         return {
             "transcription": full_transcript,
             "speaker_segments": speaker_segments,
-            "language_code": "en",  # Always English
             "duration": round(total_duration, 2),
             "speaker_count": speaker_count,
             "metadata": {
                 "file_name": audio_file_path.name,
                 "file_size_mb": round(file_size / (1024*1024), 2),
                 "speakers": sorted(list(unique_speakers)),
-                "detected_language": api_detected_language  # Store detected language in metadata
             }
         }
         
     except requests.exceptions.HTTPError as e:
-        logger.error(f"HTTP error from ElevenLabs API: {e}")
+        logger.error(f"HTTP error from Soniox API: {e}")
         error_msg = str(e)
         if e.response is not None:
             try:
@@ -371,11 +418,11 @@ async def transcribe_audio(audio_file_path: Path,
         raise ValueError(f"Transcription API error: {error_msg}")
         
     except requests.exceptions.Timeout:
-        logger.error("Request to ElevenLabs API timed out")
+        logger.error("Request to Soniox API timed out")
         raise ValueError("Transcription request timed out. File may be too large.")
         
     except requests.exceptions.RequestException as e:
-        logger.error(f"Network error calling ElevenLabs API: {str(e)}")
+        logger.error(f"Network error calling Soniox API: {str(e)}")
         raise ValueError(f"Network error during transcription: {str(e)}")
         
     except Exception as e:
@@ -407,7 +454,6 @@ def format_transcript_for_display(result: Dict[str, Any],
         lines.append(f"Size: {metadata.get('file_size_mb', 0):.2f} MB")
     
     lines.append(f"Duration: {result['duration']:.2f}s ({result['duration']/60:.1f}min)")
-    lines.append(f"Language: {result['language_code']}")
     lines.append(f"Speakers: {result['speaker_count']}")
     lines.append("\n" + "=" * 70)
     lines.append("SPEAKER-WISE TRANSCRIPT")

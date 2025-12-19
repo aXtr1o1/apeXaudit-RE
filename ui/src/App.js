@@ -52,6 +52,7 @@ function App() {
   const [activeExecutiveTab, setActiveExecutiveTab] = React.useState('scores') // For Executive Board popup
   const [executiveExpandedIds, setExecutiveExpandedIds] = React.useState({})
   const [auditExpandedIds, setAuditExpandedIds] = React.useState({})
+  const [scoringVersion, setScoringVersion] = React.useState('v2') // 'v1' or 'v2'
   
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
@@ -447,7 +448,8 @@ function App() {
       const payload = {
         transcription: transcript,
         // speaker_segments is optional for scoring, but include if available
-        speaker_segments: speakerSegments && speakerSegments.length > 0 ? speakerSegments : []
+        speaker_segments: speakerSegments && speakerSegments.length > 0 ? speakerSegments : [],
+        version: "v2"  // Add version selection
       }
 
       const resp = await fetch(`${API_BASE}/score-transcript`, {
@@ -904,7 +906,7 @@ function App() {
                                  result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
                         }}
                       >
-                        {result.total_score}
+                        {result.total_score} / {result.total_points}
                       </div>
                     </div>
                   </div>
@@ -956,7 +958,7 @@ function App() {
                                       className="rubric-criterion-score" 
                                       style={{ color: scoreColorValue, fontWeight: 700 }}
                                     >
-                                      {c.points_awarded}
+                                      {c.points_awarded} / {c.max_points}
                                     </span>
                                   </div>
                                   {executiveExpandedIds[c.id] && c.rationale && (
@@ -1712,7 +1714,7 @@ function App() {
                                      result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
                             }}
                           >
-                            {result.total_score}
+                            {result.total_score} / {result.total_points}
                           </div>
                         </div>
                       </div>
@@ -1763,7 +1765,7 @@ function App() {
                                           className="rubric-criterion-score"
                                           style={{ color: scoreColorValue, fontWeight: 700 }}
                                         >
-                                          {c.points_awarded}
+                                          {c.points_awarded} / {c.max_points}
                                         </span>
                                       </div>
                                       {auditExpandedIds[c.id] && c.rationale && (

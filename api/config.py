@@ -8,10 +8,16 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv(override=True)
 
-# ElevenLabs API configuration
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
-ELEVENLABS_TRANSCRIPTION_URL = "https://api.elevenlabs.io/v1/speech-to-text"
-ELEVENLABS_MODEL_ID = "scribe_v1"  # Latest ElevenLabs transcription model
+# Soniox API configuration (used for transcription throughout the system)
+# Set SONIOX_API_KEY in your environment or .env file.
+SONIOX_API_KEY = os.getenv("SONIOX_API_KEY")
+
+# Base URL for Soniox speech-to-text API.
+SONIOX_API_BASE_URL = os.getenv("SONIOX_API_BASE_URL", "https://api.soniox.com")
+
+# Default Soniox model to use for async STT.
+# "stt-async-v3" is Soniox's current recommended async model family.
+SONIOX_MODEL_ID = os.getenv("SONIOX_MODEL_ID", "stt-async-v3")
 
 # OpenAI API configuration
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")

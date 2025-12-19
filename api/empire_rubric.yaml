@@ -38,18 +38,18 @@ criteria:
       - { label: "No",  points: 0, descriptors: ["No verification of customer identity", "Didn't confirm customer name or identity", "Speaking to wrong person", "Assumed without checking"] }
       - { label: "NA",  points: 2, descriptors: ["Not applicable to this call context"] }
 
-  - id: effective_probing
+  - id: 
     name: "Effective Probing"
-    description: "Associate to effectively probe the customer need and want and always ask open ended probing questions."
+    description: "Associate to effectively probe the customer need and want and ask at least some open-ended probing questions. The probing does not have to go very deep; it is enough if the associate reasonably understands the customer's basic needs (like budget, size, purpose, and/or timeline) through a mix of questions, with at least a few of them being open-ended."
     max_points: 12
     levels:
-      - { label: "Yes", points: 12, descriptors: ["Asked about budget and size", "Multiple open-ended questions", "Probed budget, size, purpose, timeline", "Asked about decision-making process", "Dug deeper into customer needs", "Used open-ended question formats"] }
-      - { label: "No",  points: 0, descriptors: ["Only closed-ended questions", "Insufficient probing", "Missing key areas (budget/timeline/purpose)", "Didn't dig deeper", "Rushed through without understanding needs"] }
+      - { label: "Yes", points: 12, descriptors: ["Asked about budget and/or size", "At least some open-ended questions", "Reasonably probed budget, size, purpose, or timeline (not necessarily all)", "Showed an attempt to understand customer needs", "Used at least a few open-ended question formats"] }
+      - { label: "No",  points: 0, descriptors: ["Only closed-ended questions", "Insufficient probing even for basic needs", "Completely missing key areas (budget/timeline/purpose/size)", "Rushed through without trying to understand needs"] }
       - { label: "NA",  points: 12, descriptors: ["Not applicable to this call context"] }
 
   - id: project_knowledge
     name: "Project Knowledge"
-    description: "Associate’s knowledge on the project should be accurate and aligned with the official project reckoner (empire_extracted_data.json) for Adityaram Empire. For this parameter only, validate project details (location, approvals, plot sizes, pricing, amenities and key USPs) said by the associate against the reckoner; critical mismatches or false information should lead to a 'No'."
+    description: "Associate’s knowledge on the project should be **strictly** aligned with the official project reckoner (empire_extracted_data.json). For this parameter, **strictly** validate all the project details ( like location, approvals, plot sizes, pricing, amenities and key USPs) said by the associate against the reckoner; any mismatches or false information should lead to a 'No'."
     max_points: 12
     levels:
       - { label: "Yes", points: 12, descriptors: ["Accurate location details", "Correct project details", "Accurate plot sizes and pricing", "Location directions or landmarks mentioned", "Features and amenities discussed", "Approval status mentioned or implied"] }
@@ -85,7 +85,7 @@ criteria:
 
   - id: disposition
     name: "Disposition"
-    description: "Stage movement of the leads provided. Associate is always responsible for the correct stage movement. Associate must correctly categorize call outcome and ensure proper stage movement of leads in CRM system. Must use correct disposition categories (Qualified/Opportunity/RNR/Not Interested). Must capture appropriate next steps aligned with call outcome. Must ensure stage movement is aligned with call outcome. Must take responsibility for proper disposition. Look for: correct categorization, proper stage movement, appropriate next steps captured, stage movement aligned with call outcome, responsible handling of lead status. Score 'no' if wrong categorization, no stage movement, incorrect next steps, or associate doesn't take responsibility for proper disposition.  If not applicable for the call context, score 'NA'."
+    description: "Stage movement of the leads provided. Associate is always responsible for the correct stage movement. Associate must correctly categorize call outcome and ensure proper stage movement of leads. Must use correct disposition categories (Qualified/Opportunity/RNR/Not Interested).Here Na rarely occcurs, because some how the call will have a conclusion, na occurs only when sudden call cut happens and things like that.  If not applicable for the call context, score 'NA'."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["Correct categorization", "Proper stage movement", "Appropriate next steps", "Responsible handling", "Accurate lead status"] }
@@ -94,7 +94,7 @@ criteria:
 
   - id: enthusiasm
     name: "Enthusiasm"
-    description: "Call should always be energetic enough to convince the customer and to make the conversation interesting."
+    description: "Call should be energetic enough to convince the customer and to make the conversation interesting and engaging, and it should be maintained throughout the call. **Tolerate** flat or low energy upto 40% of the call."
     max_points: 3
     levels:
       - { label: "Yes", points: 3, descriptors: ["High energy throughout", "Excited about product", "Engaging delivery", "Generated interest", "Upbeat tone", "Passionate"] }
@@ -103,7 +103,7 @@ criteria:
 
   - id: active_listening
     name: "Active Listening"
-    description: "Associate should always listen to the customer without interruption and not make the customer repeat what he spoke; in case the associate didn’t listen to what the customer spoke, he/she should apologize and ask to repeat."
+    description: "Associate should always listen to the customer without interruption and not make the customer repeat what he spoke; in case the associate didn’t listen to what the customer spoke, he/she should apologize and ask to repeat. The associate should be answering the customer needs and address them."
     max_points: 3
     levels:
       - { label: "Yes", points: 3, descriptors: ["No interruptions", "Acknowledged responses", "Relevant follow-ups", "No unnecessary repetition", "Referenced earlier statements", "Apologized if needed"] }
@@ -112,7 +112,7 @@ criteria:
 
   - id: confidence
     name: "Confidence"
-    description: "Throughout the call associate should reflect confidence without bumbling in the call."
+    description: "Throughout the call associate should reflect confidence without bumbling in the call. **Tolerate** minor hesitation upto 20% of the call."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["Confident tone throughout", "No hesitation", "Clear and decisive", "No stuttering", "Certain in knowledge", "Professional assertiveness"] }
@@ -121,7 +121,7 @@ criteria:
 
   - id: professional
     name: "Professional"
-    description: "Associate **strictly** should be professional in call, avoid unprofessional words like mm, han, ah…, uh, avoid coughing, snoring and background noise in call. Place the call on hold or mute if required."
+    description: "Associate **strictly** should be professional in call, **strictly** avoid unprofessional words, and phrases like mm, han, ah…, uh, avoid coughing, snoring, stuttering, and background noise in call. Place the call on hold or mute if required."
     max_points: 5
     levels:
       - { label: "Yes", points: 5, descriptors: ["No filler words (mm/han/ah)", "Clean audio", "Professional language", "Appropriate hold/mute use", "No background noise", "No unprofessional sounds"] }
@@ -130,16 +130,16 @@ criteria:
 
   - id: language_grammar
     name: "Language and Grammar"
-    description: "Words and sentences selected by the associate should be appropriate and reflect professionalism."
+    description: "Words and sentences selected by the associate should be appropriate and reflect the proper language, words like mm, han, ah…, uh, can be tolerated, but not excessive. Tolerate minor language or grammar errors upto 20% of the call. Tamil–English mixing is **allowed**, as long as it feels natural for the customer and does not make the language sound clearly broken or unprofessional overall."
     max_points: 5
     levels:
-      - { label: "Yes", points: 5, descriptors: ["Proper grammar", "Appropriate vocabulary", "Professional word choice", "Clear sentences", "Respectful language", "No inappropriate slang"] }
-      - { label: "No",  points: 0, descriptors: ["Poor grammar", "Inappropriate words", "Unprofessional vocabulary", "Unclear sentences", "Inappropriate slang", "Disrespectful language"] }
+      - { label: "Yes", points: 5, descriptors: ["Generally proper grammar in the mixed Tamil/English the customer uses", "Appropriate vocabulary", "Professional word choice", "Clear sentences", "Respectful language", "No inappropriate slang", "Code-mixing that still sounds natural and professional to the customer"] }
+      - { label: "No",  points: 0, descriptors: ["Consistently poor grammar", "Inappropriate words", "Unprofessional vocabulary", "Unclear sentences", "Inappropriate slang", "Disrespectful language", "Language so broken that it is hard to follow, even with Tamil–English mixing allowed"] }
       - { label: "NA",  points: 5, descriptors: ["Not applicable to this call context"] }
 
   - id: clarity_speech
     name: "Clarity of Speech"
-    description: "There should be clarity in speech; associate should avoid rushing on call and the rate of speech should be balanced in the call. Minor mistakes is acceptable upto 20%.
+    description: "There should be clarity in speech, meaning the message should be clearly understood by the customer. If the customer understood and replied relevant to the statement or question, mark 'yes'. If the customer did not understand or replied irrelevant to the statement or question, mark 'no'. Tolerate minor mistakes upto 20% of the call. Tamil–English mixing is **allowed**; only mark 'no' if mixing plus other factors (speed, mumbling, etc.) clearly make it difficult for the customer to understand."
     max_points: 4
     levels:
       - { label: "Yes", points: 4, descriptors: ["Clear enunciation", "Balanced pace", "Easy to understand", "Appropriate speed", "No rushing", "No mumbling"] }
@@ -148,7 +148,7 @@ criteria:
 
   - id: tone_voice
     name: "Tone and Voice Modulation"
-    description: "Tone and voice modulation to be controlled by associate in call."
+    description: "Tone and voice modulation to be controlled by associate in call. Only mark 'no' if the associate is using harsh, rude, abusive or aggressive words, a raised/angry tone, or disrespect toward the customer (for example, shouting, arguing, mocking, or clearly irritated delivery), until then mark 'yes'."
     max_points: 4
     levels:
       - { label: "Yes", points: 4, descriptors: ["Appropriate tone", "Effective modulation", "Engaging delivery", "Variation in pitch/pace", "Professional yet warm", "Emphasized key points"] }
@@ -166,7 +166,7 @@ criteria:
 
   - id: closing_script
     name: "Closing Script"
-    description: "Follow proper closing script with brand name; opening and closing of the call must have brand name."
+    description: "Follow proper closing script with brand name ( Adithyaram group or Adithya Ram Properties or mention of Adithya Ram in any form); closing of the call must have brand name. Even if any vague mentions, like ... properties are present, mark 'yes'. If brand name is not mentioned at all, mark 'no', even if greeted the customer but not mentioned the brand name in the closing script."
     max_points: 2
     levels:
       - { label: "Yes", points: 2, descriptors: ["Brand name in BOTH opening AND closing", "Positive closing statement with brand name", "Proper closing script", "Acceptable variations of brand name (Adityaram/Adithiram Property/Properties)"] }

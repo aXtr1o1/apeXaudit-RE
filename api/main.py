@@ -6,9 +6,10 @@ import logging
 from pathlib import Path
 from typing import Dict, Any
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
@@ -35,6 +36,16 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle request validation errors with better logging."""
+    logger.error(f"Request validation error: {exc.errors()}")
+    return JSONResponse(
+        status_code=400,
+        content={"detail": str(exc), "errors": exc.errors()}
+    )
+
+
 @app.get("/")
 async def root():
     """Root endpoint."""
@@ -49,35 +60,42 @@ async def root():
     }
 
 
-@app.post("/transcribe-audio", response_model=TranscriptionResponse)
+@app.post("/transcribe-audio")
 async def transcribe_audio_endpoint(file: UploadFile = File(...)):
     """
     Transcribe audio file endpoint.
     
     Accepts an audio file and returns transcription with speaker-wise segments and timing.
     """
-    logger.info(f"Received transcription request for file: {file.filename}")
+    # Handle case where filename might be None
+    import uuid
+    filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
+    logger.info(f"Received transcription request for file: {filename}")
+    logger.info(f"Content type: {file.content_type}")
     
     # Create temporary directory for uploaded files
     tmp_dir = Path(".tmp_audio")
     tmp_dir.mkdir(parents=True, exist_ok=True)
     
-    # Save uploaded file temporarily
-    audio_path = tmp_dir / file.filename
+    # Save uploaded file temporarily - ensure safe filename
+    audio_path = tmp_dir / filename
     
     try:
         # Save uploaded file
         with open(audio_path, "wb") as f:
             content = await file.read()
+            if not content:
+                logger.error("Uploaded file is empty")
+                raise HTTPException(status_code=400, detail="Uploaded file is empty")
             f.write(content)
         
-        logger.info(f"Saved uploaded file to: {audio_path}")
+        logger.info(f"Saved uploaded file to: {audio_path} (size: {len(content)} bytes)")
         
         # Transcribe audio
         transcription_result = await transcribe_audio(audio_path)
         
-        logger.info(f"Transcription completed for {file.filename}")
-        logger.info(f"Found {len(transcription_result['speaker_segments'])} speaker segments")
+        logger.info(f"Transcription completed for {filename}")
+        logger.info(f"Found {len(transcription_result.get('speaker_segments', []))} speaker segments")
         
         # Return transcription response
         return JSONResponse(content=transcription_result)
@@ -108,19 +126,27 @@ async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     """
     Score transcript endpoint using OpenAI.
     
-    Accepts transcript data and returns scoring results with yes/no/na responses
-    converted to scores based on the Empire rubric.
+    Supports both V1 (binary yes/no/na) and V2 (granular 0-max scoring).
     
     Expected input:
     {
         "transcription": "Full transcript text...",
-        "speaker_segments": [...] (optional)
+        "speaker_segments": [...] (optional),
+        "version": "v1" or "v2" (optional, defaults to "v1")
     }
     """
-    logger.info("Received score transcript request")
+    version = transcript_data.get("version", "v2").lower()
+    logger.info(f"Received score transcript request (version: {version})")
     
     try:
-        score_result = score_transcript(transcript_data)
+        if version == "v2":
+            # Use V2 scoring system
+            from .scoring_v2 import score_transcript_main
+            score_result = score_transcript_main(transcript_data)
+        else:
+            # Use V1 scoring system (default)
+            score_result = score_transcript(transcript_data)
+        
         return JSONResponse(content=score_result)
     except ValueError as e:
         logger.error(f"Validation error: {str(e)}")

@@ -33,9 +33,18 @@ def load_rubric(rubric_path: str = None) -> Dict[str, Any]:
         raise FileNotFoundError(f"Rubric file not found: {rubric_path or 'empire_rubric.yaml'}")
     
     logger.info(f"Loading rubric from: {rubric_file}")
-    with open(rubric_file, 'r', encoding='utf-8') as f:
-        rubric = yaml.safe_load(f)
-    return rubric
+    try:
+        with open(rubric_file, 'r', encoding='utf-8') as f:
+            rubric = yaml.safe_load(f)
+        if rubric is None:
+            raise ValueError("Rubric file is empty or contains no valid YAML")
+        return rubric
+    except yaml.YAMLError as e:
+        logger.error(f"YAML parsing error in {rubric_file}: {e}")
+        raise ValueError(f"Failed to parse rubric YAML file: {e}") from e
+    except Exception as e:
+        logger.error(f"Error loading rubric file {rubric_file}: {e}")
+        raise
 
 
 def load_project_knowledge() -> Dict[str, Any]:
@@ -69,6 +78,110 @@ def _format_time(seconds: float) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def _extract_project_facts_for_validation(project_knowledge: Dict[str, Any]) -> str:
+    """Extract and format key project facts from JSON for validation against agent statements."""
+    if not project_knowledge or "files" not in project_knowledge:
+        return "Project knowledge data not available."
+    
+    try:
+        reckoner_data = project_knowledge.get("files", {}).get("reckoner_excel", {}).get("sheets", {}).get("Sheet2", {}).get("data", [])
+        if not reckoner_data:
+            return "Project knowledge data not available."
+        
+        # Get the first row which contains the main project information
+        main_data = reckoner_data[0] if reckoner_data else {}
+        
+        facts = []
+        facts.append("**CRITICAL PROJECT FACTS FOR VALIDATION (Adityaram Empire Phase 2):**")
+        facts.append("")
+        facts.append("Use these EXACT values to validate agent statements. Any deviation = 'no' for project_knowledge.")
+        facts.append("")
+        
+        # Project name
+        project_name = main_data.get("Project", "").strip()
+        if project_name:
+            facts.append(f"**Project Name:** {project_name}")
+            facts.append("  → **CORRECT:** 'Adityaram Empire' or 'Adityaram Empire Phase 2' or 'Empire Phase 2'")
+            facts.append("  → **WRONG:** Any other project name (e.g., 'Golden Gate', 'Happinest', etc.)")
+            facts.append("")
+        
+        # Location
+        location = main_data.get("Location", "").strip()
+        if location:
+            facts.append(f"**Location:** {location}")
+            facts.append("")
+        
+        # Approval
+        approval = main_data.get("Approval", "").strip()
+        if approval:
+            facts.append(f"**Approval:** {approval}")
+            facts.append("")
+        
+        # Rate per sqft - CRITICAL
+        rate_text = main_data.get("Rate per sqft", "").strip()
+        if rate_text:
+            facts.append(f"**Rate per sqft (CRITICAL - MUST VALIDATE):**")
+            facts.append(f"  Source data: {rate_text}")
+            facts.append("  → **CORRECT VALUES:** Rs. 6000/- per sq.ft. (Early Bird Offer) OR Rs. 6300/- per sq.ft. (Actual Price)")
+            facts.append("  → **VALIDATION RULE:** Agent MUST mention price between Rs. 6000-6300 per sq.ft.")
+            facts.append("  → **AUTOMATIC 'no':** Any price outside this range (e.g., Rs. 5500, Rs. 5000, Rs. 7000, etc.) = 'no'")
+            facts.append("")
+        
+        # Plot sizes - CRITICAL
+        plot_size = main_data.get("Actual Plot Size", "").strip()
+        if plot_size:
+            facts.append(f"**Plot Sizes (CRITICAL - MUST VALIDATE):**")
+            facts.append(f"  Source data: {plot_size}")
+            facts.append("  → **CORRECT MINIMUM:** 617 sq.ft. (or 650 sq.ft. as acceptable variation)")
+            facts.append("  → **CORRECT MAXIMUM:** 3777 sq.ft.")
+            facts.append("  → **VALIDATION RULE:** Agent MUST mention minimum plot size as 617 sq.ft. or higher (650 sq.ft. acceptable)")
+            facts.append("  → **AUTOMATIC 'no':** Any mention of minimum plot size below 617 sq.ft. (e.g., 500 sq.ft., 400 sq.ft.) = 'no'")
+            facts.append("")
+        
+        # Price onwards
+        price_onwards = main_data.get("Price Onwards", "").strip()
+        if price_onwards:
+            facts.append(f"**Price Onwards:** {price_onwards}")
+            facts.append("")
+        
+        # Land extent
+        land_extent = main_data.get("Land Extent", "").strip()
+        if land_extent:
+            facts.append(f"**Land Extent:** {land_extent}")
+            facts.append("")
+        
+        # Total units
+        total_units = main_data.get("Total Units", "").strip()
+        if total_units:
+            facts.append(f"**Total Units:** {total_units}")
+            facts.append("")
+        
+        # Status
+        status = main_data.get("Status", "").strip()
+        if status:
+            facts.append(f"**Status:** {status}")
+            facts.append("")
+        
+        facts.append("**VALIDATION PROCESS (FOLLOW THESE STEPS):**")
+        facts.append("1. Extract the EXACT pricing value mentioned by the agent (e.g., '5,500 rupees', '5500', 'Rs. 5500', etc.)")
+        facts.append("2. Extract the EXACT plot size range mentioned by the agent (e.g., '500 to 2400', '500-2400', etc.)")
+        facts.append("3. Compare agent's pricing against CORRECT VALUES: Rs. 6000-6300 per sq.ft.")
+        facts.append("4. Compare agent's minimum plot size against CORRECT VALUE: minimum 617 sq.ft. (650 sq.ft. acceptable)")
+        facts.append("5. If agent says 'Rs. 5500' or '5,500 rupees' → This is WRONG (outside 6000-6300 range) → 'no'")
+        facts.append("6. If agent says '500 sq.ft.' as minimum → This is WRONG (below 617 sq.ft.) → 'no'")
+        facts.append("7. If project name is wrong → 'no'")
+        facts.append("8. **Even ONE critical error = automatic 'no' for project_knowledge**")
+        facts.append("9. Do NOT mark 'yes' if pricing or plot sizes are incorrect, even if other details are correct")
+        facts.append("")
+        facts.append("**FULL RECKONER DATA (for additional reference):**")
+        facts.append(json.dumps(project_knowledge, indent=2))
+        
+        return "\n".join(facts)
+    except Exception as e:
+        logger.warning(f"Error extracting project facts: {e}")
+        return json.dumps(project_knowledge, indent=2) if project_knowledge else "Project knowledge data not available."
+
+
 def create_scoring_prompt(
     transcript: str,
     rubric: Dict[str, Any],
@@ -84,8 +197,8 @@ def create_scoring_prompt(
         criteria_text += f"   Description: {criterion['description']}\n"
         criteria_text += f"   Max Points: {criterion['max_points']}\n"
     
-    # Format project knowledge
-    knowledge_text = json.dumps(project_knowledge, indent=2) if project_knowledge else "Not available"
+    # Format project knowledge with extracted key facts for validation
+    knowledge_text = _extract_project_facts_for_validation(project_knowledge) if project_knowledge else "Not available"
 
     # Format speaker segments with timing (helps for confidence, buffering, call control, etc.)
     segments_text = "Not available"
@@ -114,18 +227,24 @@ def create_scoring_prompt(
     prompt = f"""You are an expert call quality auditor evaluating a pre-sales real estate call transcript for a real estate project (Adityaram Empire).
 
 **CALL FLOW & SCRIPT EXPECTATIONS (USE AS GUIDELINES, NOT EXACT WORDING):**
-- The original Adityaram Empire calling script describes an IDEAL flow, but real calls may deviate in wording and order.
+- The original Adityaram Empire calling script describes an IDEAL flow, validate them by understandint the context of the script and the call transcript.
 - Treat the script as a reference for **intent and structure**, NOT for exact phrases.
 - The agent can use different wording, different ordering, and a mix of English/Tamil, as long as the **meaning of each rubric criterion is satisfied**.
-- A criterion should be marked **\"yes\"** whenever the agent's behaviour clearly meets the intent of that criterion, even if they do not follow the exact sample sentences from the script.
-- Only mark **\"no\"** when, based on the actual conversation, the behaviour for that parameter is missing, wrong, or clearly below expectation.
+- A criterion should be marked **\"yes\"** whenever the agent's behaviour meets the intent of that criterion, even if they do not follow the exact sample sentences from the script.
+- Only mark **\"no\"** when, based on the actual conversation, the behaviour for that parameter is missing, wrong, or below expectation.
 
-**PROJECT KNOWLEDGE (STRICT VALIDATION REQUIRED FOR 'project_knowledge' PARAMETER ONLY):**
-The JSON below is the official Ready Reckoner data for Adityaram Empire Phase 2 (empire_extracted_data.json).
-- You MUST use this data **only when scoring the 'project_knowledge' criterion (ID: project_knowledge)** to verify factual project details.
-- For all other parameters, you do NOT need to validate or reject the project name or project facts; focus only on the behavioural definition of that parameter.
-- When evaluating 'project_knowledge', cross‑check the associate's statements about location, approvals, plot sizes, pricing, amenities and key USPs against this data and mark 'no' if there are clear mismatches or false information.
+**PROJECT KNOWLEDGE VALIDATION (CRITICAL FOR 'project_knowledge' PARAMETER ONLY):**
+The data below contains the official Ready Reckoner facts for Adityaram Empire Phase 2, extracted from empire_extracted_data.json.
+- You MUST use this data **ONLY when scoring the 'project_knowledge' criterion (ID: project_knowledge)**.
+- For all other parameters, do NOT validate project facts; focus only on behavioral criteria.
 
+**VALIDATION PROCESS:**
+1. Extract the exact values mentioned by the agent (pricing, plot sizes, project name, etc.)
+2. Compare them against the CORRECT VALUES listed in the project facts below
+3. Follow the validation rules specified for each fact
+4. Any deviation from the correct values = automatic 'no' for project_knowledge
+
+**PROJECT FACTS FOR VALIDATION:**
 {knowledge_text}
 
 **SPEAKER SEGMENTS WITH TIMING (CRITICAL - USE EXACT TIMESTAMPS FROM HERE):**
@@ -136,9 +255,9 @@ The JSON below is the official Ready Reckoner data for Adityaram Empire Phase 2 
 
 **TIMESTAMP USAGE:**
 - If speaker segments with timing are provided above, you MUST use those EXACT timestamps [MM:SS - MM:SS] in your evidence snippets and rationale.
-- When citing evidence, always include the exact timestamp where it appears (e.g., "Good afternoon. Lakshmi here from Adithya Ram Properties [0:02 - 0:06]").
+- When citing evidence, always include the exact timestamp where it appears.
 - If multiple instances of relevant behavior occur, cite ALL of them with their timestamps.
-- For timing-based parameters (confidence, buffering, silence, call control), analyze the gaps and segment durations shown in the speaker segments.
+- Also nalyze the timing gaps and segment durations shown in the speaker segments to understand the flow of the call and use them also to score the parameters accordingly.
 
 **SCORING RUBRIC CRITERIA:**
 {criteria_text}
@@ -147,33 +266,57 @@ The JSON below is the official Ready Reckoner data for Adityaram Empire Phase 2 
 For each criterion, evaluate the transcript based on the **real call context** (customer interest level, call length, language used, objections raised, etc.) and decide one of: "yes", "no", or "na"
 - "yes": The criterion was met/followed appropriately.
 - "no": The criterion was not met/was not followed.
-- "na": The criterion is not applicable to this call context, meaning it genuinely did not need to be evaluated in this call (e.g., customer was not interested, call ended very early, no objections were raised when evaluating objection handling, etc.).
+- "na": The criterion is not applicable to this call context, meaning it genuinely did not need to be evaluated in this call. Maybe customer was not interested or wanted to skip that part of the call.
+
+**CRITICAL: WHOLE TRANSCRIPT CONTEXT ANALYSIS (MANDATORY FOR ALL PARAMETERS):**
+- **ALWAYS analyze the ENTIRE transcript from start to finish** when scoring each parameter. Do NOT evaluate based on isolated evidence snippets alone.
+- **Understand the full conversation flow**: A customer repeating a request does NOT automatically mean the agent failed to listen. The agent may have:
+  - Acknowledged the request earlier but the customer didn't hear/understand
+  - Provided partial information that the customer wanted more of
+  - Addressed it in a different way that the customer didn't recognize
+  - Been in the process of providing it when the customer interrupted
+- You must **NOT assume** that the customer repeated information (for example, their budget, location, or requirements) unless you can quote **at least one distinct utterances with different timestamps** where the same information is clearly stated. If you cannot find such utterances in the transcript, you must **not** use "customer had to repeat themselves" as a reason for marking "no" on any criterion.
+NOTE: DO NOT ASSUME ANYTHING, USE THE GIVEN DOCS AND TRANSCRIPT TO SCORE THE PARAMETERS WITH PROOF.
 
 **IMPORTANT:**
-- DO NOT require the agent to repeat the **exact script wording** (for example, they do NOT have to say the greeting or brand intro verbatim). Focus on whether they achieved the **intent** of each criterion.
-- For "na" responses, consider if the criterion could not be evaluated or was genuinely **not required** due to call context (for example, no objections at any point in the call = "na" for objection handling; customer clearly not interested or cuts the call short = "na" for some follow‑up behaviours), and clearly explain WHY it is "na".
+- DO NOT require the agent to repeat the **exact script wording** except the brand name ( Adithya Ram Properties or Adithya Ram in any form). Focus on whether they achieved the **intent** of each criterion.
+- For "na" responses, consider if the criterion could not be evaluated or was genuinely **not required** due to call context, and clearly explain WHY it is "na".
 - Do **NOT** use "na" just because the agent gave vague, weak or incomplete information; in those cases the expected behaviour was required but not done properly, so the answer should be "no" with an explanation.
-- Be **balanced, not overly harsh**: if the agent clearly attempts to satisfy a criterion and covers **most of the key elements** with only minor omissions or wording differences, you may still answer "yes".
-- Only answer "no" when there is a **clear absence** of the required behaviour, serious inaccuracy, or the behaviour is significantly below expectation for that parameter.
 - Treat "yes" as requiring **moderate to high confidence** (approximately 75–80% or higher). If you are uncertain or the evidence is weak/ambiguous, prefer "no" or "na" and explain why.
 - Be strict with requirements **inside the rubric descriptions themselves** – if a rubric description explicitly says "ALL must be present", then missing ANY of those specifically required elements should still lead to "no".
-- For project knowledge, **STRICTLY verify** every factual statement against the reckoner data. **CRITICAL ERRORS** that automatically result in "no": (1) Wrong project name (e.g., mentioning 'Golden Gate' when reckoner only has 'Empire'), (2) Pricing errors (more than 10% deviation from Rs. 6000-6300/sq.ft), (3) Major plot size discrepancies, (4) Wrong approvals, (5) Mentioning amenities/features not in reckoner. Even one critical error = "no". Incorrect or misleading information = "no", even if the structure of the script is followed.
-- When evaluating **closing_script (ID: closing_script)**, treat any clear closing line that both **thanks the customer** and **mentions the brand name** (for example, "Thank you for connecting Adithya Ram Property. Have a great day") as strong evidence **FOR** this criterion. Accept spelling/spacing variations of the brand such as "Adityaram Property", "Adithiram Property", "Adityaram Properties", "Adithiram Properties", "Adithya Ram Property", "Adithya Ram" etc. If such a line exists at the end of the call, you should normally score **"yes"** for closing_script unless there is a very strong reason not to.
+- For project knowledge, **STRICTLY verify** every factual statement against the extracted project facts provided above. **CRITICAL ERRORS** that automatically result in "no": (1) Wrong project name (not "Adityaram Empire" or variations), (2) **PRICING ERRORS: Any price mentioned outside Rs. 6000-6300 per sq.ft. range (e.g., Rs. 5500, Rs. 5000, Rs. 7000) = automatic 'no'**, (3) **PLOT SIZE ERRORS: Any mention of minimum plot size below 617 sq.ft. (e.g., 500 sq.ft., 400 sq.ft.) = automatic 'no'**, (4) Wrong approvals, (5) Mentioning amenities/features not in reckoner. **Even ONE critical error = automatic 'no'**. You MUST extract the exact values the agent mentioned and compare them against the CORRECT VALUES in the project facts section above. Do NOT mark "yes" if pricing or plot sizes are incorrect, even if other details are correct.
+- When evaluating **closing_script (ID: closing_script)**, the agent **MUST** mention the **brand name in the closing part of the call itself** (near the end, around the final thanks/farewell) for the answer to be "yes". Treat any clear closing line that mentions the brand name (for example, "Thank you for connecting Adithya Ram Property. Have a great day") as strong evidence **FOR** this criterion. Accept spelling/spacing variations of the brand such as "Adityaram Property", "Adithiram Property", "Adityaram Properties", "Adithiram Properties", "Adithya Ram Property", "Adithya Ram" etc. If the closing only says something like "Thank you" or "Thanks" or "Thank you, bye" **without the brand name**, you **MUST** score **"no"** for closing_script even if the overall closing tone is polite. If the brand name appears only earlier in the call but is missing in the final closing lines, you **MUST** still score **"no"** for closing_script.
 - Reuse relevant utterances across criteria: e.g., a single line like "Thank you for connecting Adithya Ram Property. Have a great day" should contribute evidence for BOTH **thanking_customer** and **closing_script**, with the same timestamps.
 - For **tone_voice (ID: tone_voice)**, default to **"yes"** unless there is clear evidence of harsh, rude, abusive or aggressive words, a raised/angry tone, or disrespect toward the customer (for example, shouting, arguing, mocking, or clearly irritated delivery). Only when such negative behaviour is present should you mark "no" for tone_voice.
-- ALWAYS base your answers on explicit evidence from the transcript and/or timing data. If you cannot find clear supporting evidence for a \"yes\" (for example, you cannot quote or closely paraphrase any relevant line), default to \"no\" or \"na\" as appropriate and explain why.
+- ALWAYS base your answers on explicit evidence from the transcript and/or timing data. If you cannot find clear supporting evidence for a \"yes\" (for example, you cannot quote or closely paraphrase any relevant line), default to \"na\" as appropriate and explain why.
 - For every criterion, you MUST provide **comprehensive reasoning** that includes ALL relevant points (not just 2-4 sentences, but all reasons that support your decision).
 - When writing the "rationale" and "evidence_snippet" fields, you may emphasise the MOST IMPORTANT words or short phrases by wrapping them in Markdown-style bold markers, e.g. **critical error**, **brand name missing in closing**, **excellent probing on budget**. Do not overuse bold; reserve it only for the key ideas.
 - **CRITICAL: Include exact timestamps** for every piece of evidence you cite. Use the format [MM:SS - MM:SS] or [MM:SS] for single timestamps. If speaker segments with timing are provided, use those exact timestamps. If only transcript text is available, estimate timestamps based on call flow and segment positions.
 - For every criterion, **quote or paraphrase ALL relevant phrases** from the transcript and indicate **exact timestamps** where they occur. Include multiple evidence points if relevant (e.g., if something appears multiple times, cite all occurrences with timestamps).
+
+**SPECIAL RULES FOR LANGUAGE & CLARITY:**
+- Tamil–English code-mixing is **allowed and normal** for these calls. Do **NOT** mark "no" for **language_grammar** or **clarity_speech** just because the associate frequently mixes Tamil and English.
+- For **language_grammar (ID: language_grammar)**, focus on whether the sentences are generally grammatically acceptable in the mixed Tamil/English the customer uses, and whether the word choice is professional and respectful.
+- For **clarity_speech (ID: clarity_speech)**, focus on whether the customer clearly understands and responds relevantly; only mark "no" if speed, mumbling, very broken language, or other issues clearly make it hard to understand, even if mixing is present.
+
+**EVIDENCE-REASONING ALIGNMENT (MANDATORY):**
+- **Evidence MUST directly support your rationale**: Every piece of evidence cited in "evidence_snippet" must be explicitly explained in the "rationale" field. The rationale must clearly explain HOW each piece of evidence supports your decision (yes/no/na).
+- **Only cite relevant evidence**: **Strictly** include all evidence that is relevant to the specific parameter being scored. Do NOT include evidence that is unrelated to the criterion.
+- **Explain the connection**: In your rationale, explicitly state how each cited evidence snippet demonstrates the presence or absence of the required behavior. For example:
+  - If scoring "yes": "The agent demonstrated [parameter] by [specific action] as shown in [evidence quote] [timestamp], which indicates [explanation]."
+  - If scoring "no": "The agent failed to demonstrate [parameter] because [specific issue], evidenced by [evidence quote] [timestamp], which shows [explanation]."
+- **Avoid contradictory evidence**: Do NOT cite evidence that contradicts your answer. If you mark "yes" for a parameter, do not include evidence that suggests the behavior was missing. If you mark "no", do not include evidence that suggests the behavior was present (unless you are explaining why that evidence is insufficient or outweighed by other factors).
+- **Evidence must match the parameter**: Ensure that the evidence you cite actually relates to the specific criterion being evaluated. For example, evidence about greeting should only be cited for greeting-related parameters, not for other parameters.
+
+NOTE: Instead of providing a single evidence snippet, provide all the evidence snippets that are relevant to the criterion. Also always find the evidence snippets from the transcript and provide them in the evidence_snippet field.
 
 **OUTPUT FORMAT (STRICT):**
 Respond with a single JSON object.
 - Each key must be a criterion ID.
 - Each value must be an object with:
   - "answer": "yes" | "no" | "na"
-  - "rationale": COMPREHENSIVE explanation that includes ALL reasons for your decision, explicitly referencing the transcript context with exact timestamps. List all supporting evidence points and all issues/omissions found, each with their timestamps.
-  - "evidence_snippet": ALL relevant direct quotes or close paraphrases from the transcript, each with exact timestamps in format [MM:SS - MM:SS] or [MM:SS]. If multiple pieces of evidence exist, include all of them separated by semicolons. Format: "Quote 1 [0:02 - 0:06]; Quote 2 [1:12 - 1:24]; ..." or "not explicitly mentioned" if truly absent.
+  - "rationale": COMPREHENSIVE explanation that includes reasons for your decision, explicitly referencing the transcript context with exact timestamps. List all supporting evidence points and all issues/omissions found, each with their timestamps. **CRITICAL**: Your rationale MUST explicitly explain how each piece of evidence cited in "evidence_snippet" supports your decision. Every evidence snippet must be referenced and explained in the rationale.
+  - "evidence_snippet": ALL relevant direct quotes or close paraphrases from the transcript that DIRECTLY support your rationale, each with exact timestamps in format [MM:SS - MM:SS] or [MM:SS]. **CRITICAL**: Only include evidence that is directly relevant to this specific parameter and that supports your answer. If multiple pieces of evidence exist, include all of them separated by semicolons. Format: "Quote 1 [0:02 - 0:06]; Quote 2 [1:12 - 1:24]; ...". Do NOT include evidence that contradicts your answer or is irrelevant to the parameter.
 
 
 ONLY return the JSON object, no other text.
@@ -218,13 +361,18 @@ def score_with_openai(
                     "content": (
                         "You are an expert call quality auditor. You evaluate call transcripts "
                         "against specific criteria and respond ONLY with a single JSON object. "
+                        "CRITICAL: Always analyze the ENTIRE transcript from start to finish when scoring each parameter. "
+                        "Check if customer requests were made earlier and whether the agent addressed them at any point in the conversation. "
+                        "A customer repeating a request does not automatically mean the agent failed - check if the agent addressed it later. "
+                        "EVIDENCE-REASONING ALIGNMENT: Every piece of evidence in 'evidence_snippet' MUST be explicitly referenced and explained in 'rationale'. "
+                        "Only cite evidence that directly supports your answer and is relevant to the specific parameter. "
+                        "Do not include evidence that contradicts your answer or is irrelevant. "
                         "Each key must be a criterion ID, and each value must be an object with "
                         "three fields: 'answer' (one of: yes, no, na), 'rationale' (COMPREHENSIVE explanation "
                         "including ALL reasons for your decision, with exact timestamps [MM:SS - MM:SS] "
-                        "for every piece of evidence cited), and 'evidence_snippet' (ALL relevant direct quotes "
-                        "or close paraphrases from the transcript, each with exact timestamps in format "
-                        "[MM:SS - MM:SS] or [MM:SS], separated by semicolons if multiple, or 'not explicitly "
-                        "mentioned' if absent). Do not include any text outside this JSON object."
+                        "for every piece of evidence cited, and explicit explanation of how each evidence supports your decision), "
+                        "and 'evidence_snippet' (ALL relevant direct quotes or close paraphrases from the transcript that DIRECTLY support "
+                        "your rationale, each with exact timestamps in format [MM:SS - MM:SS] or [MM:SS], separated by semicolons if multiple, "
                     )
                 },
                 {
