@@ -16,7 +16,7 @@ from typing import Dict, Any
 
 from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL, AZURE_ENDPOINT
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +127,7 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     logger.info("Generating report from transcript and scores")
 
     if not OPENAI_API_KEY:
-        raise ValueError("OPENAI_API_KEY environment variable is not set")
+        raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
 
     transcript = transcript_data.get("transcription", "")
     if not transcript or not transcript.strip():
@@ -136,7 +136,11 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     if not score_data:
         raise ValueError("Score data is required for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY)
+    # Use Azure OpenAI endpoint if configured
+    client = OpenAI(
+        api_key=OPENAI_API_KEY,
+        base_url=AZURE_ENDPOINT
+    )
 
     prompt = _build_report_prompt(transcript_data, score_data)
 

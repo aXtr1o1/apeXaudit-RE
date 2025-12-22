@@ -19,7 +19,7 @@ import yaml
 
 from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL, AZURE_ENDPOINT
 
 logger = logging.getLogger(__name__)
 
@@ -791,9 +791,13 @@ def score_transcript_v2(
         Dictionary with parameter scores, evidence, and validation details
     """
     if not OPENAI_API_KEY:
-        raise ValueError("OPENAI_API_KEY environment variable is not set")
+        raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
     
-    client = OpenAI(api_key=OPENAI_API_KEY)
+    # Use Azure OpenAI endpoint if configured
+    client = OpenAI(
+        api_key=OPENAI_API_KEY,
+        base_url=AZURE_ENDPOINT
+    )
     
     prompt = create_advanced_scoring_prompt(transcript, rubric, reckoner_data, faq_data, speaker_segments)
     

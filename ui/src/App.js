@@ -80,6 +80,67 @@ function App() {
     return `${mins}:${secs.toString().padStart(2, '0')}`
   }
 
+  // Helper function to format duration from various formats to readable format
+  const formatDuration = (duration, transcriptionDuration = null) => {
+    // Prefer transcriptionMetadata duration if available (most accurate)
+    if (transcriptionDuration !== null && typeof transcriptionDuration === 'number') {
+      const totalSeconds = transcriptionDuration
+      const mins = Math.floor(totalSeconds / 60)
+      const secs = Math.floor(totalSeconds % 60)
+      if (mins > 0) {
+        return `${mins}min${secs > 0 ? ` ${secs}s` : ''}`
+      }
+      return `${secs}s`
+    }
+    
+    // Handle duration from other sources
+    if (!duration || duration === 'Unknown') return 'Unknown'
+    
+    // If it's already a number (seconds)
+    if (typeof duration === 'number') {
+      const totalSeconds = duration
+      const mins = Math.floor(totalSeconds / 60)
+      const secs = Math.floor(totalSeconds % 60)
+      if (mins > 0) {
+        return `${mins}min${secs > 0 ? ` ${secs}s` : ''}`
+      }
+      return `${secs}s`
+    }
+    
+    // If it's a string, try to parse it
+    if (typeof duration === 'string') {
+      // Check if it's already in a good format (like "30min", "5min 30s", etc.)
+      if (duration.match(/^\d+min/)) {
+        return duration
+      }
+      
+      // Try to parse as seconds string
+      const secondsMatch = duration.match(/^(\d+(?:\.\d+)?)\s*s(?:econds?)?$/i)
+      if (secondsMatch) {
+        const totalSeconds = parseFloat(secondsMatch[1])
+        const mins = Math.floor(totalSeconds / 60)
+        const secs = Math.floor(totalSeconds % 60)
+        if (mins > 0) {
+          return `${mins}min${secs > 0 ? ` ${secs}s` : ''}`
+        }
+        return `${secs}s`
+      }
+      
+      // Check if it's in MM:SS format
+      const timeMatch = duration.match(/^(\d+):(\d+)$/)
+      if (timeMatch) {
+        const mins = parseInt(timeMatch[1], 10)
+        const secs = parseInt(timeMatch[2], 10)
+        return `${mins}min${secs > 0 ? ` ${secs}s` : ''}`
+      }
+      
+      // Return as-is if it seems already formatted
+      return duration
+    }
+    
+    return 'Unknown'
+  }
+
   // Fetch dashboard data
   const fetchDashboardData = React.useCallback(async () => {
     try {
@@ -612,11 +673,12 @@ function App() {
           </div>
         )}
 
-        {error && (
+        {/* Temporarily commented out error banner - keeping screen empty on fetch errors */}
+        {/* {error && (
           <div className="error-banner">
             {error}
           </div>
-        )}
+        )} */}
 
         {activeView === 'dashboard' && (
           <div className="dashboard-content">
@@ -816,14 +878,21 @@ function App() {
             }
           })
 
-          // Determine color for each criterion: 0 = red, >0 = green
+          // Determine color for each criterion based on percentage of max score
+          // 0-50%: red, 50-75%: yellow, 75-100%: green
           const getScoreColor = (criterion) => {
-            if (!criterion || typeof criterion.points_awarded !== 'number') return '#ef4444'
-            return criterion.points_awarded === 0 ? '#ef4444' : '#22c55e'
+            if (!criterion || typeof criterion.points_awarded !== 'number' || typeof criterion.max_points !== 'number') return '#ef4444'
+            if (criterion.max_points === 0) return '#ef4444'
+            const percentage = (criterion.points_awarded / criterion.max_points) * 100
+            if (percentage >= 75) return '#22c55e' // green for 75-100%
+            if (percentage >= 50) return '#fbbf24' // yellow for 50-75%
+            return '#ef4444' // red for 0-50%
           }
 
           const fileName = callData?.call_record || dealData?.deal_id || 'Unknown'
-          const duration = callData?.duration || 'Unknown'
+          // Try to get duration from dealData (from scoring/transcription) first, then callData
+          // dealData might have duration in seconds from transcription, callData might have it as string
+          const duration = formatDuration(dealData?.duration || callData?.duration)
           const callDateDisplay = callData?.date || dealData?.call_date || 'Unknown'
           const salesRepName = callData?.sales_rep || callData?.executive_name || dealData?.sales_rep || 'Unknown'
 
@@ -902,8 +971,12 @@ function App() {
                       <div 
                         className="total-score-value" 
                         style={{ 
-                          color: result.total_score >= (result.total_points * 0.6) ? '#22c55e' : 
-                                 result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
+                          color: result.total_points > 0 ? (() => {
+                            const percentage = (result.total_score / result.total_points) * 100
+                            if (percentage >= 75) return '#22c55e' // green for 75-100%
+                            if (percentage >= 50) return '#fbbf24' // yellow for 50-75%
+                            return '#ef4444' // red for 0-50%
+                          })() : '#ef4444'
                         }}
                       >
                         {result.total_score} / {result.total_points}
@@ -919,56 +992,54 @@ function App() {
                           <div 
                             key={category} 
                             className="rubric-category-group"
-                            style={{ 
-                              gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
-                            }}
                           >
-                            <div 
-                              className="rubric-category-header"
-                              style={{ 
-                                gridRow: `1 / ${categoryCriteria.length + 1}`,
-                                gridColumn: 1
-                              }}
-                            >
+                            <div className="rubric-category-header">
                               {category}
                             </div>
-                            {categoryCriteria.map((c, index) => {
-                              const scoreColorValue = getScoreColor(c)
-                              return (
-                                <div 
-                                  key={c.id} 
-                                  className="rubric-criterion-item"
-                                  style={{ gridRow: index + 1, gridColumn: 2 }}
-                                >
-                                  <div className="rubric-criterion-main">
-                                    <button
-                                      type="button"
-                                      className="criterion-toggle-btn"
-                                      onClick={() => setExecutiveExpandedIds(prev => ({
-                                        ...prev,
-                                        [c.id]: !prev[c.id]
-                                      }))}
-                                    >
-                                      <span className="arrow-icon">
-                                        {executiveExpandedIds[c.id] ? '▾' : '▸'}
+                            <div className="rubric-criteria-container">
+                              {categoryCriteria.map((c) => {
+                                const scoreColorValue = getScoreColor(c)
+                                const isExpanded = executiveExpandedIds[c.id]
+                                return (
+                                  <div 
+                                    key={c.id} 
+                                    className={`rubric-criterion-item ${isExpanded ? 'expanded' : ''}`}
+                                  >
+                                    <div className="rubric-criterion-main">
+                                      <button
+                                        type="button"
+                                        className="criterion-toggle-btn"
+                                        onClick={() => setExecutiveExpandedIds(prev => {
+                                          const newState = { ...prev }
+                                          if (newState[c.id]) {
+                                            delete newState[c.id]
+                                          } else {
+                                            newState[c.id] = true
+                                          }
+                                          return newState
+                                        })}
+                                      >
+                                        <span className={`arrow-icon ${isExpanded ? 'expanded' : ''}`}>
+                                          {isExpanded ? '▾' : '▸'}
+                                        </span>
+                                        <span className="rubric-criterion-name">{c.name}</span>
+                                      </button>
+                                      <span 
+                                        className="rubric-criterion-score" 
+                                        style={{ color: scoreColorValue, fontWeight: 700 }}
+                                      >
+                                        {c.points_awarded} / {c.max_points}
                                       </span>
-                                      <span className="rubric-criterion-name">{c.name}</span>
-                                    </button>
-                                    <span 
-                                      className="rubric-criterion-score" 
-                                      style={{ color: scoreColorValue, fontWeight: 700 }}
-                                    >
-                                      {c.points_awarded} / {c.max_points}
-                                    </span>
-                                  </div>
-                                  {executiveExpandedIds[c.id] && c.rationale && (
-                                    <div className="rubric-criterion-rationale">
-                                      {renderWithBold(c.rationale)}
                                     </div>
-                                  )}
-                                </div>
-                              )
-                            })}
+                                    {isExpanded && c.rationale && (
+                                      <div className="rubric-criterion-rationale">
+                                        {renderWithBold(c.rationale)}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
                           </div>
                         )
                       ))
@@ -1441,8 +1512,8 @@ function App() {
               </div>
             )}
 
-            {/* Deal Info Section - Mandatory and Above Scoring */}
-            <section className="tile tile-meta-form" style={{ marginBottom: '20px', background: '#f8f9fa', border: '2px solid #e9ecef', borderRadius: '12px', padding: '20px' }}>
+            {/* Deal Info Section - Temporarily hidden */}
+            {/* <section className="tile tile-meta-form" style={{ marginBottom: '20px', background: '#f8f9fa', border: '2px solid #e9ecef', borderRadius: '12px', padding: '20px' }}>
               <div className="tile-label" style={{ marginBottom: '16px', fontSize: '18px', fontWeight: 'bold' }}>Deal Information <span style={{ color: '#ef4444' }}>*</span></div>
               <div className="form-grid">
                 <label>
@@ -1485,7 +1556,7 @@ function App() {
                   ⚠️ Please fill in all required fields (marked with *) before scoring. This information is required for dashboard reporting.
                 </div>
               )}
-            </section>
+            </section> */}
 
             <div className="audit-grid">
               <section className="tile tile-main">
@@ -1625,14 +1696,20 @@ function App() {
                 }
               })
 
-              // Determine color for each criterion in Call Audit: 0 = red, >0 = green
+              // Determine color for each criterion based on percentage of max score
+              // 0-50%: red, 50-75%: yellow, 75-100%: green
               const getScoreColor = (criterion) => {
-                if (!criterion || typeof criterion.points_awarded !== 'number') return '#ef4444'
-                return criterion.points_awarded === 0 ? '#ef4444' : '#22c55e'
+                if (!criterion || typeof criterion.points_awarded !== 'number' || typeof criterion.max_points !== 'number') return '#ef4444'
+                if (criterion.max_points === 0) return '#ef4444'
+                const percentage = (criterion.points_awarded / criterion.max_points) * 100
+                if (percentage >= 75) return '#22c55e' // green for 75-100%
+                if (percentage >= 50) return '#fbbf24' // yellow for 50-75%
+                return '#ef4444' // red for 0-50%
               }
 
               const fileName = audioFile?.name || textFile?.name || `${dealId || 'Unknown'} ${salesRep || 'Unknown'}`
-              const duration = finalReport?.call_duration || '30min'
+              // Use transcriptionMetadata duration if available (most accurate), otherwise use finalReport or default
+              const duration = formatDuration(finalReport?.call_duration, transcriptionMetadata?.duration)
               const callDateDisplay = callDate ? new Date(callDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : (finalReport?.call_date || 'Unknown')
 
               return (
@@ -1710,8 +1787,12 @@ function App() {
                           <div 
                             className="total-score-value" 
                             style={{ 
-                              color: result.total_score >= (result.total_points * 0.6) ? '#22c55e' : 
-                                     result.total_score >= (result.total_points * 0.4) ? '#fbbf24' : '#ef4444'
+                              color: result.total_points > 0 ? (() => {
+                                const percentage = (result.total_score / result.total_points) * 100
+                                if (percentage >= 75) return '#22c55e' // green for 75-100%
+                                if (percentage >= 50) return '#fbbf24' // yellow for 50-75%
+                                return '#ef4444' // red for 0-50%
+                              })() : '#ef4444'
                             }}
                           >
                             {result.total_score} / {result.total_points}
@@ -1727,55 +1808,54 @@ function App() {
                               <div 
                                 key={category} 
                                 className="rubric-category-group"
-                                style={{ 
-                                  gridTemplateRows: `repeat(${categoryCriteria.length}, 1fr)`
-                                }}
                               >
-                                <div 
-                                  className="rubric-category-header"
-                                  style={{ 
-                                    gridRow: `1 / ${categoryCriteria.length + 1}`
-                                  }}
-                                >
+                                <div className="rubric-category-header">
                                   {category}
                                 </div>
-                                {categoryCriteria.map((c, index) => {
-                                  const scoreColorValue = getScoreColor(c)
-                                  return (
-                                    <div 
-                                      key={c.id} 
-                                      className="rubric-criterion-item"
-                                      style={{ gridRow: index + 1 }}
-                                    >
-                                      <div className="rubric-criterion-main">
-                                        <button
-                                          type="button"
-                                          className="criterion-toggle-btn"
-                                          onClick={() => setAuditExpandedIds(prev => ({
-                                            ...prev,
-                                            [c.id]: !prev[c.id]
-                                          }))}
-                                        >
-                                          <span className="arrow-icon">
-                                            {auditExpandedIds[c.id] ? '▾' : '▸'}
+                                <div className="rubric-criteria-container">
+                                  {categoryCriteria.map((c) => {
+                                    const scoreColorValue = getScoreColor(c)
+                                    const isExpanded = auditExpandedIds[c.id]
+                                    return (
+                                      <div 
+                                        key={c.id} 
+                                        className={`rubric-criterion-item ${isExpanded ? 'expanded' : ''}`}
+                                      >
+                                        <div className="rubric-criterion-main">
+                                          <button
+                                            type="button"
+                                            className="criterion-toggle-btn"
+                                            onClick={() => setAuditExpandedIds(prev => {
+                                              const newState = { ...prev }
+                                              if (newState[c.id]) {
+                                                delete newState[c.id]
+                                              } else {
+                                                newState[c.id] = true
+                                              }
+                                              return newState
+                                            })}
+                                          >
+                                            <span className={`arrow-icon ${isExpanded ? 'expanded' : ''}`}>
+                                              {isExpanded ? '▾' : '▸'}
+                                            </span>
+                                            <span className="rubric-criterion-name">{c.name}</span>
+                                          </button>
+                                          <span 
+                                            className="rubric-criterion-score"
+                                            style={{ color: scoreColorValue, fontWeight: 700 }}
+                                          >
+                                            {c.points_awarded} / {c.max_points}
                                           </span>
-                                          <span className="rubric-criterion-name">{c.name}</span>
-                                        </button>
-                                        <span 
-                                          className="rubric-criterion-score"
-                                          style={{ color: scoreColorValue, fontWeight: 700 }}
-                                        >
-                                          {c.points_awarded} / {c.max_points}
-                                        </span>
-                                      </div>
-                                      {auditExpandedIds[c.id] && c.rationale && (
-                                        <div className="rubric-criterion-rationale">
-                                          {renderWithBold(c.rationale)}
                                         </div>
-                                      )}
-                                    </div>
-                                  )
-                                })}
+                                        {isExpanded && c.rationale && (
+                                          <div className="rubric-criterion-rationale">
+                                            {renderWithBold(c.rationale)}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
                               </div>
                             )
                           ))
