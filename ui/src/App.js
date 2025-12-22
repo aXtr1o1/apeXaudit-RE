@@ -1881,9 +1881,30 @@ function App() {
                               {finalReport.agent_summary && (
                                 <div>
                                   <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px', color: '#333' }}>Agent Summary</h3>
-                                  <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
-                                    {finalReport.agent_summary}
-                                  </div>
+                                  {Array.isArray(finalReport.agent_summary.well_performed) ? (
+                                    <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555' }}>
+                                      <div style={{ marginBottom: '8px' }}>
+                                        <strong>Well Performed:</strong>
+                                        <ul>
+                                          {finalReport.agent_summary.well_performed.map((item, idx) => (
+                                            <li key={`wp-${idx}`}>{renderWithBold(item)}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                      <div>
+                                        <strong>Areas of Improvement:</strong>
+                                        <ul>
+                                          {(finalReport.agent_summary.areas_of_improvement || []).map((item, idx) => (
+                                            <li key={`ai-${idx}`}>{renderWithBold(item)}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div style={{ fontSize: '14px', lineHeight: '1.6', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                      {renderWithBold(finalReport.agent_summary)}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                               {!finalReport.overall_summary && !finalReport.client_summary && !finalReport.agent_summary && (
