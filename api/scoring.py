@@ -48,21 +48,87 @@ def load_rubric(rubric_path: str = None) -> Dict[str, Any]:
 
 
 def load_project_knowledge() -> Dict[str, Any]:
-    """Load project knowledge from JSON file."""
-    # Use the official Empire Ready Reckoner extracted data
-    # located at fuel-docs/Empire/empire_extracted_data.json (project root)
-    knowledge_file = (
-        Path(__file__).parent.parent
-        / "fuel-docs"
-        / "Empire"
-        / "empire_extracted_data.json"
-    )
-    if not knowledge_file.exists():
-        logger.warning(f"Project knowledge file not found: {knowledge_file}")
-        return {}
+    """Load project knowledge from combined JSON file for both Empire and HappiNest."""
+    base_path = Path(__file__).parent.parent / "fuel-docs"
     
-    with open(knowledge_file, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    # Try loading from combined knowledge file first
+    combined_file = base_path / "project_knowledge.json"
+    if combined_file.exists():
+        logger.info(f"Loading combined project knowledge from: {combined_file}")
+        try:
+            with open(combined_file, 'r', encoding='utf-8') as f:
+                combined_data = json.load(f)
+                
+            # Convert new format to old format for backward compatibility
+            if "projects" in combined_data:
+                converted_data = {
+                    "extraction_date": combined_data.get("extraction_date", ""),
+                    "files": {}
+                }
+                
+                # Convert Empire data
+                if "Empire" in combined_data["projects"]:
+                    empire_files = combined_data["projects"]["Empire"].get("files", {})
+                    for key, value in empire_files.items():
+                        converted_data["files"][f"empire_{key}"] = value
+                
+                # Convert HappiNest data
+                if "HappiNest" in combined_data["projects"]:
+                    happinest_files = combined_data["projects"]["HappiNest"].get("files", {})
+                    for key, value in happinest_files.items():
+                        converted_data["files"][f"happinest_{key}"] = value
+                
+                logger.info(f"Loaded combined project knowledge for both Empire and HappiNest")
+                return converted_data
+        except Exception as e:
+            logger.warning(f"Error loading combined knowledge file: {e}")
+    
+    # Fallback to separate files for backward compatibility
+    combined_data = {
+        "extraction_date": "",
+        "files": {}
+    }
+    
+    # Load Empire data
+    empire_file = base_path / "Empire" / "empire_extracted_data.json"
+    if empire_file.exists():
+        logger.info(f"Loading Empire project knowledge from: {empire_file}")
+        try:
+            with open(empire_file, 'r', encoding='utf-8') as f:
+                empire_data = json.load(f)
+                if "files" in empire_data:
+                    # Prefix keys with "empire_" to avoid conflicts
+                    for key, value in empire_data["files"].items():
+                        combined_data["files"][f"empire_{key}"] = value
+                if "extraction_date" in empire_data:
+                    combined_data["extraction_date"] = empire_data.get("extraction_date", "")
+        except Exception as e:
+            logger.warning(f"Error loading Empire data: {e}")
+    else:
+        logger.warning(f"Empire project knowledge file not found: {empire_file}")
+    
+    # Load HappiNest data
+    happinest_file = base_path / "HappiNest" / "happinest_extracted_data.json"
+    if not happinest_file.exists():
+        # Also check Empire folder as fallback
+        happinest_file = base_path / "Empire" / "happinest_extracted_data.json"
+    
+    if happinest_file.exists():
+        logger.info(f"Loading HappiNest project knowledge from: {happinest_file}")
+        try:
+            with open(happinest_file, 'r', encoding='utf-8') as f:
+                happinest_data = json.load(f)
+                if "files" in happinest_data:
+                    # Prefix keys with "happinest_" to avoid conflicts
+                    for key, value in happinest_data["files"].items():
+                        combined_data["files"][f"happinest_{key}"] = value
+        except Exception as e:
+            logger.warning(f"Error loading HappiNest data: {e}")
+    else:
+        logger.warning(f"HappiNest project knowledge file not found")
+    
+    logger.info(f"Loaded project knowledge for both Empire and HappiNest")
+    return combined_data
 
 
 def _format_time(seconds: float) -> str:
@@ -79,99 +145,223 @@ def _format_time(seconds: float) -> str:
 
 
 def _extract_project_facts_for_validation(project_knowledge: Dict[str, Any]) -> str:
-    """Extract and format key project facts from JSON for validation against agent statements."""
+    """Extract and format key project facts from JSON for validation against agent statements.
+    Handles both Empire and HappiNest project knowledge."""
     if not project_knowledge or "files" not in project_knowledge:
         return "Project knowledge data not available."
     
     try:
-        reckoner_data = project_knowledge.get("files", {}).get("reckoner_excel", {}).get("sheets", {}).get("Sheet2", {}).get("data", [])
-        if not reckoner_data:
-            return "Project knowledge data not available."
-        
-        # Get the first row which contains the main project information
-        main_data = reckoner_data[0] if reckoner_data else {}
-        
         facts = []
-        facts.append("**CRITICAL PROJECT FACTS FOR VALIDATION (Adityaram Empire Phase 2):**")
+        files = project_knowledge.get("files", {})
+        
+        # Extract Empire facts
+        empire_reckoner = files.get("empire_reckoner_excel", {})
+        if empire_reckoner.get("status") == "success":
+            empire_sheets = empire_reckoner.get("sheets", {})
+            # Try different possible sheet names for Empire
+            empire_sheet_data = None
+            for sheet_name in ["Sheet2", "Ready Reckoner", "Ready Reckoner - FY 2025 - 26(A"]:
+                if sheet_name in empire_sheets:
+                    sheet_info = empire_sheets[sheet_name]
+                    if isinstance(sheet_info, dict) and "data" in sheet_info:
+                        empire_sheet_data = sheet_info["data"]
+                    elif isinstance(sheet_info, list):
+                        empire_sheet_data = sheet_info
+                    if empire_sheet_data:
+                        break
+            
+            if empire_sheet_data and len(empire_sheet_data) > 0:
+                # Get the first row which contains the main project information
+                main_data = empire_sheet_data[0] if isinstance(empire_sheet_data[0], dict) else {}
+                
+                facts.append("=" * 80)
+                facts.append("**CRITICAL PROJECT FACTS FOR VALIDATION - ADITYARAM EMPIRE PHASE 2:**")
+                facts.append("=" * 80)
+                facts.append("")
+                facts.append("Use these EXACT values to validate agent statements about Empire project. Any deviation = 'no' for project_knowledge.")
+                facts.append("")
+        
+                # Extract Empire project facts
+                project_name = main_data.get("Project", "").strip()
+                if project_name:
+                    facts.append(f"**Project Name:** {project_name}")
+                    facts.append("  → **CORRECT:** 'Adityaram Empire' or 'Adityaram Empire Phase 2' or 'Empire Phase 2'")
+                    facts.append("  → **WRONG:** Any other project name")
+                    facts.append("")
+                
+                location = main_data.get("Location", "").strip()
+                if location:
+                    facts.append(f"**Location:** {location}")
+                    facts.append("")
+                
+                approval = main_data.get("Approval", "").strip()
+                if approval:
+                    facts.append(f"**Approval:** {approval}")
+                    facts.append("")
+                
+                rate_text = main_data.get("Rate per sqft", "").strip()
+                if rate_text:
+                    facts.append(f"**Rate per sqft (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {rate_text}")
+                    facts.append("  → **CORRECT VALUES:** Rs. 6000/- per sq.ft. (Early Bird Offer) OR Rs. 6300/- per sq.ft. (Actual Price)")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention price between Rs. 6000-6300 per sq.ft.")
+                    facts.append("  → **AUTOMATIC 'no':** Any price outside this range (e.g., Rs. 5500, Rs. 5000, Rs. 7000, etc.) = 'no'")
+                    facts.append("")
+                
+                plot_size = main_data.get("Actual Plot Size", "").strip()
+                if plot_size:
+                    facts.append(f"**Plot Sizes (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {plot_size}")
+                    facts.append("  → **CORRECT MINIMUM:** 617 sq.ft. (or 650 sq.ft. as acceptable variation)")
+                    facts.append("  → **CORRECT MAXIMUM:** 3777 sq.ft.")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention minimum plot size as 617 sq.ft. or higher (650 sq.ft. acceptable)")
+                    facts.append("  → **AUTOMATIC 'no':** Any mention of minimum plot size below 617 sq.ft. (e.g., 500 sq.ft., 400 sq.ft.) = 'no'")
+                    facts.append("")
+                
+                for key in ["Price Onwards", "Land Extent", "Total Units", "Status"]:
+                    value = main_data.get(key, "").strip()
+                    if value:
+                        facts.append(f"**{key}:** {value}")
+                        facts.append("")
+        
+        # Extract HappiNest facts
+        happinest_reckoner = files.get("happinest_reckoner_excel", {})
+        if happinest_reckoner.get("status") == "success":
+            happinest_sheets = happinest_reckoner.get("sheets", {})
+            happinest_sheet_data = None
+            for sheet_name in happinest_sheets.keys():
+                sheet_info = happinest_sheets[sheet_name]
+                if isinstance(sheet_info, dict) and "data" in sheet_info:
+                    happinest_data_list = sheet_info["data"]
+                    if happinest_data_list and len(happinest_data_list) > 0:
+                        happinest_sheet_data = happinest_data_list
+                        break
+            
+            if happinest_sheet_data and len(happinest_sheet_data) > 0:
+                # Get the first row which contains the main project information
+                happinest_main_data = happinest_sheet_data[0] if isinstance(happinest_sheet_data[0], dict) else {}
+                
+                facts.append("")
+                facts.append("=" * 80)
+                facts.append("**CRITICAL PROJECT FACTS FOR VALIDATION - HAPPINEST:**")
+                facts.append("=" * 80)
+                facts.append("")
+                facts.append("Use these EXACT values to validate agent statements about HappiNest project. Any deviation = 'no' for project_knowledge.")
+                facts.append("")
+                
+                # Extract HappiNest project facts
+                happinest_project = happinest_main_data.get("Project", "").strip()
+                if happinest_project:
+                    facts.append(f"**Project Name:** {happinest_project}")
+                    facts.append("  → **CORRECT:** 'HappiNest' or 'Happinest' or variations")
+                    facts.append("")
+                
+                happinest_location = happinest_main_data.get("Location", "").strip()
+                if happinest_location:
+                    facts.append(f"**Location:** {happinest_location}")
+                    facts.append("")
+                
+                happinest_approval = happinest_main_data.get("Approval", "").strip()
+                if happinest_approval:
+                    facts.append(f"**Approval:** {happinest_approval}")
+                    facts.append("")
+                
+                happinest_rate = happinest_main_data.get("Rate per sqft", "").strip()
+                if happinest_rate:
+                    facts.append(f"**Rate per sqft (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {happinest_rate}")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention the correct price from source data")
+                    facts.append("")
+                
+                happinest_plot_size = happinest_main_data.get("Plot Size", "").strip()
+                if happinest_plot_size:
+                    facts.append(f"**Plot Sizes (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {happinest_plot_size}")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention correct plot sizes from source data")
+                    facts.append("")
+                
+                for key in ["Price\nonwards", "Price onwards", "Land Extent", "Total Units", "Status"]:
+                    value = happinest_main_data.get(key, "").strip()
+                    if value:
+                        value = main_data.get(key, "").strip()
+                    if value:
+                        facts.append(f"**{key}:** {value}")
+                        facts.append("")
+        
+        # Extract HappiNest facts
+        happinest_reckoner = files.get("happinest_reckoner_excel", {})
+        if happinest_reckoner.get("status") == "success":
+            happinest_sheets = happinest_reckoner.get("sheets", {})
+            happinest_sheet_data = None
+            for sheet_name in happinest_sheets.keys():
+                sheet_info = happinest_sheets[sheet_name]
+                if isinstance(sheet_info, dict) and "data" in sheet_info:
+                    happinest_data_list = sheet_info["data"]
+                    if happinest_data_list and len(happinest_data_list) > 0:
+                        happinest_sheet_data = happinest_data_list
+                        break
+            
+            if happinest_sheet_data and len(happinest_sheet_data) > 0:
+                # Get the first row which contains the main project information
+                happinest_main_data = happinest_sheet_data[0] if isinstance(happinest_sheet_data[0], dict) else {}
+                
+                facts.append("")
+                facts.append("=" * 80)
+                facts.append("**CRITICAL PROJECT FACTS FOR VALIDATION - HAPPINEST:**")
+                facts.append("=" * 80)
+                facts.append("")
+                facts.append("Use these EXACT values to validate agent statements about HappiNest project. Any deviation = 'no' for project_knowledge.")
+                facts.append("")
+                
+                # Extract HappiNest project facts
+                happinest_project = happinest_main_data.get("Project", "").strip()
+                if happinest_project:
+                    facts.append(f"**Project Name:** {happinest_project}")
+                    facts.append("  → **CORRECT:** 'HappiNest' or 'Happinest' or variations")
+                    facts.append("")
+                
+                happinest_location = happinest_main_data.get("Location", "").strip()
+                if happinest_location:
+                    facts.append(f"**Location:** {happinest_location}")
+                    facts.append("")
+                
+                happinest_approval = happinest_main_data.get("Approval", "").strip()
+                if happinest_approval:
+                    facts.append(f"**Approval:** {happinest_approval}")
+                    facts.append("")
+                
+                happinest_rate = happinest_main_data.get("Rate per sqft", "").strip()
+                if happinest_rate:
+                    facts.append(f"**Rate per sqft (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {happinest_rate}")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention the correct price from source data")
+                    facts.append("")
+                
+                happinest_plot_size = happinest_main_data.get("Plot Size", "").strip()
+                if happinest_plot_size:
+                    facts.append(f"**Plot Sizes (CRITICAL - MUST VALIDATE):**")
+                    facts.append(f"  Source data: {happinest_plot_size}")
+                    facts.append("  → **VALIDATION RULE:** Agent MUST mention correct plot sizes from source data")
+                    facts.append("")
+                
+                for key in ["Price\nonwards", "Price onwards", "Land Extent", "Total Units", "Status"]:
+                    value = happinest_main_data.get(key, "").strip()
+                    if value:
+                        facts.append(f"**{key}:** {value}")
+                        facts.append("")
+        
         facts.append("")
-        facts.append("Use these EXACT values to validate agent statements. Any deviation = 'no' for project_knowledge.")
-        facts.append("")
-        
-        # Project name
-        project_name = main_data.get("Project", "").strip()
-        if project_name:
-            facts.append(f"**Project Name:** {project_name}")
-            facts.append("  → **CORRECT:** 'Adityaram Empire' or 'Adityaram Empire Phase 2' or 'Empire Phase 2'")
-            facts.append("  → **WRONG:** Any other project name (e.g., 'Golden Gate', 'Happinest', etc.)")
-            facts.append("")
-        
-        # Location
-        location = main_data.get("Location", "").strip()
-        if location:
-            facts.append(f"**Location:** {location}")
-            facts.append("")
-        
-        # Approval
-        approval = main_data.get("Approval", "").strip()
-        if approval:
-            facts.append(f"**Approval:** {approval}")
-            facts.append("")
-        
-        # Rate per sqft - CRITICAL
-        rate_text = main_data.get("Rate per sqft", "").strip()
-        if rate_text:
-            facts.append(f"**Rate per sqft (CRITICAL - MUST VALIDATE):**")
-            facts.append(f"  Source data: {rate_text}")
-            facts.append("  → **CORRECT VALUES:** Rs. 6000/- per sq.ft. (Early Bird Offer) OR Rs. 6300/- per sq.ft. (Actual Price)")
-            facts.append("  → **VALIDATION RULE:** Agent MUST mention price between Rs. 6000-6300 per sq.ft.")
-            facts.append("  → **AUTOMATIC 'no':** Any price outside this range (e.g., Rs. 5500, Rs. 5000, Rs. 7000, etc.) = 'no'")
-            facts.append("")
-        
-        # Plot sizes - CRITICAL
-        plot_size = main_data.get("Actual Plot Size", "").strip()
-        if plot_size:
-            facts.append(f"**Plot Sizes (CRITICAL - MUST VALIDATE):**")
-            facts.append(f"  Source data: {plot_size}")
-            facts.append("  → **CORRECT MINIMUM:** 617 sq.ft. (or 650 sq.ft. as acceptable variation)")
-            facts.append("  → **CORRECT MAXIMUM:** 3777 sq.ft.")
-            facts.append("  → **VALIDATION RULE:** Agent MUST mention minimum plot size as 617 sq.ft. or higher (650 sq.ft. acceptable)")
-            facts.append("  → **AUTOMATIC 'no':** Any mention of minimum plot size below 617 sq.ft. (e.g., 500 sq.ft., 400 sq.ft.) = 'no'")
-            facts.append("")
-        
-        # Price onwards
-        price_onwards = main_data.get("Price Onwards", "").strip()
-        if price_onwards:
-            facts.append(f"**Price Onwards:** {price_onwards}")
-            facts.append("")
-        
-        # Land extent
-        land_extent = main_data.get("Land Extent", "").strip()
-        if land_extent:
-            facts.append(f"**Land Extent:** {land_extent}")
-            facts.append("")
-        
-        # Total units
-        total_units = main_data.get("Total Units", "").strip()
-        if total_units:
-            facts.append(f"**Total Units:** {total_units}")
-            facts.append("")
-        
-        # Status
-        status = main_data.get("Status", "").strip()
-        if status:
-            facts.append(f"**Status:** {status}")
-            facts.append("")
-        
+        facts.append("=" * 80)
         facts.append("**VALIDATION PROCESS (FOLLOW THESE STEPS):**")
-        facts.append("1. Extract the EXACT pricing value mentioned by the agent (e.g., '5,500 rupees', '5500', 'Rs. 5500', etc.)")
-        facts.append("2. Extract the EXACT plot size range mentioned by the agent (e.g., '500 to 2400', '500-2400', etc.)")
-        facts.append("3. Compare agent's pricing against CORRECT VALUES: Rs. 6000-6300 per sq.ft.")
-        facts.append("4. Compare agent's minimum plot size against CORRECT VALUE: minimum 617 sq.ft. (650 sq.ft. acceptable)")
-        facts.append("5. If agent says 'Rs. 5500' or '5,500 rupees' → This is WRONG (outside 6000-6300 range) → 'no'")
-        facts.append("6. If agent says '500 sq.ft.' as minimum → This is WRONG (below 617 sq.ft.) → 'no'")
-        facts.append("7. If project name is wrong → 'no'")
-        facts.append("8. **Even ONE critical error = automatic 'no' for project_knowledge**")
-        facts.append("9. Do NOT mark 'yes' if pricing or plot sizes are incorrect, even if other details are correct")
+        facts.append("=" * 80)
+        facts.append("1. First, identify which project the agent is discussing (Empire or HappiNest)")
+        facts.append("2. Extract the EXACT pricing value mentioned by the agent")
+        facts.append("3. Extract the EXACT plot size range mentioned by the agent")
+        facts.append("4. Compare agent's statements against the CORRECT VALUES for the specific project mentioned")
+        facts.append("5. If agent mentions wrong project name → 'no'")
+        facts.append("6. If agent mentions pricing/plot sizes that don't match the project facts → 'no'")
+        facts.append("7. **Even ONE critical error = automatic 'no' for project_knowledge**")
+        facts.append("8. Do NOT mark 'yes' if pricing or plot sizes are incorrect, even if other details are correct")
         facts.append("")
         facts.append("**FULL RECKONER DATA (for additional reference):**")
         facts.append(json.dumps(project_knowledge, indent=2))
@@ -536,7 +726,7 @@ def score_transcript(transcript_data: Dict[str, Any], rubric_path: str = None) -
     
     logger.info(f"Transcript length: {len(transcript)} characters")
     
-    # Load rubric and project knowledge
+    # Load rubric and project knowledge (both Empire and HappiNest)
     rubric = load_rubric(rubric_path)
     project_knowledge = load_project_knowledge()
     

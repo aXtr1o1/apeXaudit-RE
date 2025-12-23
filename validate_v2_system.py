@@ -9,6 +9,10 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, List, Tuple
 
+# Get project root (parent of scripts directory)
+_SCRIPT_DIR = Path(__file__).parent
+_PROJECT_ROOT = _SCRIPT_DIR.parent if _SCRIPT_DIR.name == "scripts" else _SCRIPT_DIR
+
 # Setup logging
 logging.basicConfig(
     level=logging.INFO,
@@ -81,7 +85,8 @@ def test_file_exists(result: ValidationResult):
     ]
     
     for file_path in files_to_check:
-        if Path(file_path).exists():
+        full_path = _PROJECT_ROOT / file_path
+        if full_path.exists():
             result.record_pass(f"File exists: {file_path}")
         else:
             result.record_fail(f"File exists: {file_path}", "File not found")

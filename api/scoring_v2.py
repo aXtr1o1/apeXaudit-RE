@@ -52,37 +52,133 @@ def load_rubric_v2(rubric_path: str = None) -> Dict[str, Any]:
 
 
 def load_project_reckoner() -> Dict[str, Any]:
-    """Load project Ready Reckoner data from JSON."""
-    reckoner_file = (
-        Path(__file__).parent.parent
-        / "fuel-docs"
-        / "Empire"
-        / "empire_extracted_data.json"
-    )
-    if not reckoner_file.exists():
-        logger.warning(f"Ready Reckoner file not found: {reckoner_file}")
-        return {}
+    """Load project Ready Reckoner data from combined JSON for both Empire and HappiNest."""
+    base_path = Path(__file__).parent.parent / "fuel-docs"
     
-    logger.info(f"Loading Ready Reckoner from: {reckoner_file}")
-    with open(reckoner_file, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    # Try loading from combined knowledge file first
+    combined_file = base_path / "project_knowledge.json"
+    if combined_file.exists():
+        logger.info(f"Loading combined project knowledge from: {combined_file}")
+        try:
+            with open(combined_file, 'r', encoding='utf-8') as f:
+                combined_data = json.load(f)
+                
+            # Convert new format to old format for backward compatibility
+            if "projects" in combined_data:
+                converted_data = {
+                    "extraction_date": combined_data.get("extraction_date", ""),
+                    "files": {}
+                }
+                
+                # Convert Empire data
+                if "Empire" in combined_data["projects"]:
+                    empire_files = combined_data["projects"]["Empire"].get("files", {})
+                    for key, value in empire_files.items():
+                        converted_data["files"][f"empire_{key}"] = value
+                
+                # Convert HappiNest data
+                if "HappiNest" in combined_data["projects"]:
+                    happinest_files = combined_data["projects"]["HappiNest"].get("files", {})
+                    for key, value in happinest_files.items():
+                        converted_data["files"][f"happinest_{key}"] = value
+                
+                logger.info(f"Loaded Ready Reckoner data for both projects")
+                return converted_data
+        except Exception as e:
+            logger.warning(f"Error loading combined knowledge file: {e}")
+    
+    # Fallback to separate files for backward compatibility
+    combined_data = {
+        "extraction_date": "",
+        "files": {}
+    }
+    
+    # Load Empire data
+    empire_file = base_path / "Empire" / "empire_extracted_data.json"
+    if empire_file.exists():
+        logger.info(f"Loading Empire Ready Reckoner from: {empire_file}")
+        try:
+            with open(empire_file, 'r', encoding='utf-8') as f:
+                empire_data = json.load(f)
+                if "files" in empire_data:
+                    # Prefix keys with "empire_" to avoid conflicts
+                    for key, value in empire_data["files"].items():
+                        combined_data["files"][f"empire_{key}"] = value
+                if "extraction_date" in empire_data:
+                    combined_data["extraction_date"] = empire_data.get("extraction_date", "")
+        except Exception as e:
+            logger.warning(f"Error loading Empire data: {e}")
+    else:
+        logger.warning(f"Empire Ready Reckoner file not found: {empire_file}")
+    
+    # Load HappiNest data
+    happinest_file = base_path / "HappiNest" / "happinest_extracted_data.json"
+    if not happinest_file.exists():
+        # Also check Empire folder as fallback
+        happinest_file = base_path / "Empire" / "happinest_extracted_data.json"
+    
+    if happinest_file.exists():
+        logger.info(f"Loading HappiNest Ready Reckoner from: {happinest_file}")
+        try:
+            with open(happinest_file, 'r', encoding='utf-8') as f:
+                happinest_data = json.load(f)
+                if "files" in happinest_data:
+                    # Prefix keys with "happinest_" to avoid conflicts
+                    for key, value in happinest_data["files"].items():
+                        combined_data["files"][f"happinest_{key}"] = value
+        except Exception as e:
+            logger.warning(f"Error loading HappiNest data: {e}")
+    else:
+        logger.warning(f"HappiNest Ready Reckoner file not found")
+    
+    logger.info(f"Loaded Ready Reckoner data for both projects")
+    return combined_data
 
 
 def load_faq_data() -> Dict[str, Any]:
-    """Load FAQ data from JSON file."""
-    faq_file = (
-        Path(__file__).parent.parent
-        / "fuel-docs"
-        / "Empire"
-        / "empire_faq_data.json"
-    )
-    if not faq_file.exists():
-        logger.warning(f"FAQ file not found: {faq_file}")
-        return {}
+    """Load FAQ data from JSON file for both Empire and HappiNest."""
+    base_path = Path(__file__).parent.parent / "fuel-docs"
     
-    logger.info(f"Loading FAQ data from: {faq_file}")
-    with open(faq_file, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    combined_data = {}
+    
+    # Load Empire FAQ data
+    empire_faq_file = base_path / "Empire" / "empire_faq_data.json"
+    if empire_faq_file.exists():
+        logger.info(f"Loading Empire FAQ data from: {empire_faq_file}")
+        try:
+            with open(empire_faq_file, 'r', encoding='utf-8') as f:
+                empire_faq = json.load(f)
+                if isinstance(empire_faq, dict):
+                    # Prefix keys with "empire_" to avoid conflicts
+                    for key, value in empire_faq.items():
+                        combined_data[f"empire_{key}"] = value
+                else:
+                    combined_data["empire_faq"] = empire_faq
+        except Exception as e:
+            logger.warning(f"Error loading Empire FAQ data: {e}")
+    else:
+        logger.warning(f"Empire FAQ file not found: {empire_faq_file}")
+    
+    # Load HappiNest FAQ data
+    happinest_faq_file = base_path / "HappiNest" / "happinest_faq_data.json"
+    if happinest_faq_file.exists():
+        logger.info(f"Loading HappiNest FAQ data from: {happinest_faq_file}")
+        try:
+            with open(happinest_faq_file, 'r', encoding='utf-8') as f:
+                happinest_faq = json.load(f)
+                if isinstance(happinest_faq, dict):
+                    # Prefix keys with "happinest_" to avoid conflicts
+                    for key, value in happinest_faq.items():
+                        combined_data[f"happinest_{key}"] = value
+                else:
+                    combined_data["happinest_faq"] = happinest_faq
+        except Exception as e:
+            logger.warning(f"Error loading HappiNest FAQ data: {e}")
+    else:
+        logger.warning(f"HappiNest FAQ file not found: {happinest_faq_file}")
+    
+    logger.info(f"Loaded FAQ data for both projects")
+    return combined_data
 
 
 def load_calling_script() -> str:
@@ -160,36 +256,47 @@ Thank you for choosing Adityaram Property. Have a great day sir!
 
 
 def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
-    """Extract and format Ready Reckoner facts for validation."""
-    if not reckoner_data:
+    """Extract and format Ready Reckoner facts for validation.
+    Handles both Empire and HappiNest project knowledge."""
+    if not reckoner_data or "files" not in reckoner_data:
         return "Ready Reckoner data not available."
     
     try:
-        sheets = reckoner_data.get("sheets", {})
-        sheet2 = sheets.get("Sheet2", [])
-        
-        if not sheet2 or len(sheet2) < 2:
-            return "Ready Reckoner data not available."
-        
-        # Extract headers and main data row
-        headers = sheet2[0]
-        main_row = sheet2[1] if len(sheet2) > 1 else []
-        
-        # Create a dictionary of the main project data
-        project_data = {}
-        for i, header in enumerate(headers):
-            if i < len(main_row):
-                project_data[header] = main_row[i]
-        
         facts = []
-        facts.append("=" * 80)
-        facts.append("READY RECKONER - ADITYARAM EMPIRE PHASE 2")
-        facts.append("Official Project Facts for Validation")
-        facts.append("=" * 80)
-        facts.append("")
+        files = reckoner_data.get("files", {})
         
-        # Project Name
-        project = project_data.get("Project", "").strip()
+        # Extract Empire facts
+        empire_reckoner = files.get("empire_reckoner_excel", {})
+        if empire_reckoner.get("status") == "success":
+            empire_sheets = empire_reckoner.get("sheets", {})
+            # Try different possible sheet names for Empire
+            empire_sheet = None
+            for sheet_name in ["Sheet2", "Ready Reckoner"]:
+                if sheet_name in empire_sheets:
+                    empire_sheet = empire_sheets[sheet_name]
+                    if isinstance(empire_sheet, dict):
+                        empire_sheet = empire_sheet.get("data", [])
+                    break
+            
+            if empire_sheet and len(empire_sheet) >= 2:
+                # Extract headers and main data row
+                headers = empire_sheet[0]
+                main_row = empire_sheet[1] if len(empire_sheet) > 1 else []
+                
+                # Create a dictionary of the main project data
+                project_data = {}
+                for i, header in enumerate(headers):
+                    if i < len(main_row):
+                        project_data[header] = main_row[i]
+                
+                facts.append("=" * 80)
+                facts.append("READY RECKONER - ADITYARAM EMPIRE PHASE 2")
+                facts.append("Official Project Facts for Validation")
+                facts.append("=" * 80)
+                facts.append("")
+                
+                # Project Name
+                project = project_data.get("Project", "").strip()
         if project:
             facts.append(f"PROJECT NAME: {project}")
             facts.append("  ✓ Acceptable mentions: 'Adityaram Empire', 'Empire Phase 2', 'Adityaram Empire Phase 2'")
@@ -281,32 +388,86 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
             facts.append(f"USP: {usp}")
             facts.append("")
         
-        # Features
-        features = project_data.get("Product Features", "").strip()
-        if features:
-            facts.append(f"PRODUCT FEATURES: {features}")
+                # Features
+                features = project_data.get("Product Features", "").strip()
+                if features:
+                    facts.append(f"PRODUCT FEATURES: {features}")
+                    facts.append("")
+                
+                facts.append("=" * 80)
+                facts.append("VALIDATION INSTRUCTIONS - EMPIRE")
+                facts.append("=" * 80)
+                facts.append("")
+                facts.append("For Empire project:")
+                facts.append("- CRITICAL ERRORS: Wrong project name, pricing outside Rs. 6000-6300 per sq.ft., minimum plot size below 617 sq.ft.")
+                facts.append("")
+        
+        # Extract HappiNest facts
+        happinest_reckoner = files.get("happinest_reckoner_excel", {})
+        if happinest_reckoner.get("status") == "success":
+            happinest_sheets = happinest_reckoner.get("sheets", {})
+            happinest_sheet = None
+            for sheet_name in happinest_sheets.keys():
+                sheet_info = happinest_sheets[sheet_name]
+                if isinstance(sheet_info, dict) and "data" in sheet_info:
+                    happinest_data_list = sheet_info["data"]
+                    if happinest_data_list and len(happinest_data_list) > 0:
+                        happinest_sheet = happinest_data_list
+                        break
+            
+            if happinest_sheet and len(happinest_sheet) > 0:
+                # Get the first row which contains the main project information
+                happinest_main_data = happinest_sheet[0] if isinstance(happinest_sheet[0], dict) else {}
+                
+                facts.append("")
+                facts.append("=" * 80)
+                facts.append("READY RECKONER - HAPPINEST")
+                facts.append("Official Project Facts for Validation")
+                facts.append("=" * 80)
+                facts.append("")
+                
+                # Extract HappiNest project facts
+                happinest_project = happinest_main_data.get("Project", "").strip()
+                if happinest_project:
+                    facts.append(f"PROJECT NAME: {happinest_project}")
+                    facts.append("  ✓ Acceptable mentions: 'HappiNest', 'Happinest', or variations")
+                    facts.append("")
+                
+                for key in ["Location", "Approval", "Rate per sqft", "Plot Size", "Price\nonwards", "Price onwards", 
+                           "Land Extent", "Total Units", "Status", "Bank Loan", "USP", "Product Features"]:
+                    value = happinest_main_data.get(key, "").strip()
+                    if value:
+                        facts.append(f"{key.upper().replace('_', ' ')}: {value}")
+                        facts.append("")
+                
+                facts.append("=" * 80)
+                facts.append("VALIDATION INSTRUCTIONS - HAPPINEST")
+                facts.append("=" * 80)
+                facts.append("")
+                facts.append("For HappiNest project:")
+                facts.append("- Validate against the facts listed above")
+                facts.append("")
+        
+        # General validation instructions
+        if facts:
+            facts.append("")
+            facts.append("=" * 80)
+            facts.append("GENERAL VALIDATION INSTRUCTIONS")
+            facts.append("=" * 80)
+            facts.append("")
+            facts.append("1. First, identify which project the agent is discussing (Empire or HappiNest)")
+            facts.append("2. Extract EVERY factual statement made by agent (with timestamp)")
+            facts.append("3. Compare EACH fact against the Ready Reckoner data for the specific project")
+            facts.append("4. CRITICAL ERRORS that result in 0 score for project_knowledge_accuracy:")
+            facts.append("   - Wrong project name")
+            facts.append("   - Pricing/plot sizes that don't match project facts")
+            facts.append("   - Wrong approvals or major location errors")
+            facts.append("5. Even ONE critical error = 0 score for project_knowledge_accuracy")
+            facts.append("6. Minor variations acceptable: rounding numbers, slight wording differences")
+            facts.append("7. NOT acceptable: contradicting core facts, wrong numbers, wrong project")
             facts.append("")
         
-        facts.append("=" * 80)
-        facts.append("VALIDATION INSTRUCTIONS")
-        facts.append("=" * 80)
-        facts.append("")
-        facts.append("1. Extract EVERY factual statement made by agent (with timestamp)")
-        facts.append("2. Compare EACH fact against the Ready Reckoner data above")
-        facts.append("3. Identify ANY discrepancies (especially pricing and plot sizes)")
-        facts.append("4. CRITICAL ERRORS that result in 0 score for project_knowledge_accuracy:")
-        facts.append("   - Wrong project name")
-        facts.append("   - Pricing outside Rs. 6000-6300 per sq.ft.")
-        facts.append("   - Minimum plot size below 617 sq.ft.")
-        facts.append("   - Wrong approvals (not DTCP & RERA)")
-        facts.append("   - Wrong land extent (not 12 acres)")
-        facts.append("   - Major location errors")
-        facts.append("5. Even ONE critical error = 0 score for project_knowledge_accuracy")
-        facts.append("6. Minor variations acceptable: rounding numbers, slight wording differences")
-        facts.append("7. NOT acceptable: contradicting core facts, wrong numbers, wrong project")
-        facts.append("")
-        
-        return "\n".join(facts)
+        return "\n".join(facts) if facts else "Ready Reckoner data not available."
         
     except Exception as e:
         logger.warning(f"Error extracting reckoner facts: {e}")
@@ -978,13 +1139,13 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
     rubric = load_rubric_v2(rubric_path)
     logger.info(f"Loaded rubric v2: {rubric.get('title', 'Unknown')}")
     
-    # Load Ready Reckoner
+    # Load Ready Reckoner (both Empire and HappiNest)
     reckoner_data = load_project_reckoner()
-    logger.info(f"Loaded Ready Reckoner data")
+    logger.info(f"Loaded Ready Reckoner data for both projects")
     
-    # Load FAQ data
+    # Load FAQ data (both Empire and HappiNest)
     faq_data = load_faq_data()
-    logger.info(f"Loaded FAQ data")
+    logger.info(f"Loaded FAQ data for both projects")
     
     # Get speaker segments
     speaker_segments = transcript_data.get("speaker_segments", [])

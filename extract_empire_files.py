@@ -74,7 +74,10 @@ def extract_excel_data(excel_path):
 
 def main():
     """Main extraction function"""
-    base_dir = Path("fuel-docs/Empire")
+    # Get project root (parent of scripts directory)
+    script_dir = Path(__file__).parent
+    project_root = script_dir.parent if script_dir.name == "scripts" else script_dir
+    base_dir = project_root / "fuel-docs/Empire"
     
     output = {
         "extraction_date": datetime.now().isoformat(),
@@ -130,16 +133,16 @@ def main():
                 return None
             return super().default(obj)
     
-    # Save to JSON file
-    output_file = Path("empire_extracted_data.json")
+    # Save to JSON file (in fuel-docs/Empire directory)
+    output_file = base_dir / "empire_extracted_data.json"
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2, ensure_ascii=False, cls=JSONEncoder)
     
     print(f"\n✓ Extraction complete! Data saved to: {output_file}")
     print(f"\nFile size: {output_file.stat().st_size / 1024:.2f} KB")
     
-    # Also create a human-readable text summary
-    summary_file = Path("empire_extracted_summary.txt")
+    # Also create a human-readable text summary (summary files are gitignored, so save to base_dir)
+    summary_file = base_dir / "empire_extracted_summary.txt"
     with open(summary_file, "w", encoding="utf-8") as f:
         f.write("=" * 80 + "\n")
         f.write("EMPIRE FILES EXTRACTION SUMMARY\n")

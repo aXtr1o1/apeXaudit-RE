@@ -83,7 +83,11 @@ python -m venv .venv
 # source .venv/bin/activate
 
 # Install dependencies
+# Option 1: Using pip
 pip install -r requirements.txt
+
+# Option 2: Using uv (recommended for faster installation)
+uv pip install -r requirements.txt
 ```
 
 #### 2. Environment Configuration
@@ -123,7 +127,13 @@ npm install
 
 **Start Backend:**
 ```bash
+# Make sure venv is activated or use uv:
+# Windows: .venv\Scripts\activate
+# Then run:
 uvicorn api.main:app --reload --port 8000
+
+# Or using uv directly (no activation needed):
+uv run uvicorn api.main:app --reload --port 8000
 ```
 
 **Start Frontend:**
@@ -159,9 +169,12 @@ InPerson-ReviewSys/
 │   └── compare_v1_v2.py         # V1 vs V2 comparison
 ├── fuel-docs/                   # Project documentation
 │   ├── Empire/                  # Empire project docs
+│   ├── HappiNest/               # HappiNest project docs
 │   └── GSquare/                 # GSquare project docs
-├── extract_empire_files.py      # Extract data from PDFs/Excel
-├── validate_v2_system.py        # V2 system validation
+├── scripts/                     # Utility scripts
+│   ├── extract_empire_files.py  # Extract Empire data from PDFs/Excel
+│   ├── extract_happinest_files.py # Extract HappiNest data from Excel
+│   └── validate_v2_system.py    # V2 system validation
 ├── requirements.txt             # Python dependencies
 └── README.md                    # This file
 ```
@@ -242,25 +255,41 @@ print(f"Total Score: {result['summary']['total_score']}/100")
 
 ### Command Line Examples
 
+**Note:** Make sure your virtual environment is activated (`.venv\Scripts\activate` on Windows) or use `uv run python` instead of `python`.
+
 **Score a single call:**
 ```bash
+# Using activated venv:
 python examples/score_single_call.py
+# Or using uv:
+uv run python examples/score_single_call.py
 ```
 
 **Compare V1 vs V2 scoring:**
 ```bash
 python examples/compare_v1_v2.py
+# Or: uv run python examples/compare_v1_v2.py
 ```
 
 **Validate V2 system:**
 ```bash
-python validate_v2_system.py
+python scripts/validate_v2_system.py
+# Or: uv run python scripts/validate_v2_system.py
 ```
 
 **Extract Empire project data:**
 ```bash
-python extract_empire_files.py
+python scripts/extract_empire_files.py
+# Or: uv run python scripts/extract_empire_files.py
 ```
+
+**Extract all projects (Empire + HappiNest) into combined knowledge file:**
+```bash
+python scripts/extract_all_projects.py
+# Or: uv run python scripts/extract_all_projects.py
+```
+
+**Note:** The combined extraction script creates a single `fuel-docs/project_knowledge.json` file containing both Empire and HappiNest data. This is the preferred method going forward.
 
 ## 📊 Scoring System Details
 
@@ -312,7 +341,8 @@ The V2 system evaluates calls across 5 categories (100 total points):
 Run the comprehensive validation suite:
 
 ```bash
-python validate_v2_system.py
+python scripts/validate_v2_system.py
+# Or: uv run python scripts/validate_v2_system.py
 ```
 
 This validates:
@@ -356,7 +386,7 @@ This validates:
 
 When updating rubrics:
 1. Update YAML file in `api/`
-2. Run validation: `python validate_v2_system.py`
+2. Run validation: `python scripts/validate_v2_system.py` (or `uv run python scripts/validate_v2_system.py`)
 3. Test with sample transcripts
 4. Update documentation if needed
 
@@ -375,7 +405,7 @@ MIT License - see [LICENSE](LICENSE) file for details.
 ## 🆘 Support
 
 For issues or questions:
-1. Check the validation output: `python validate_v2_system.py`
+1. Check the validation output: `python scripts/validate_v2_system.py` (or `uv run python scripts/validate_v2_system.py`)
 2. Review API logs for errors
 3. Verify environment variables are set correctly
 4. Ensure all dependencies are installed
