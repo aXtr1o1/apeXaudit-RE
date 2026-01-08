@@ -297,97 +297,97 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                 
                 # Project Name
                 project = project_data.get("Project", "").strip()
-        if project:
-            facts.append(f"PROJECT NAME: {project}")
-            facts.append("  ✓ Acceptable mentions: 'Adityaram Empire', 'Empire Phase 2', 'Adityaram Empire Phase 2'")
-            facts.append("  ✗ CRITICAL ERROR: Any other project name = 0 score for project_knowledge_accuracy")
-            facts.append("")
+                if project:
+                    facts.append(f"PROJECT NAME: {project}")
+                    facts.append("  ✓ Acceptable mentions: 'Adityaram Empire', 'Empire Phase 2', 'Adityaram Empire Phase 2'")
+                    facts.append("  ✗ CRITICAL ERROR: Any other project name = 0 score for project_knowledge_accuracy")
+                    facts.append("")
+                
+                # Location
+                location = project_data.get("Location", "").strip()
+                if location:
+                    facts.append(f"LOCATION: {location}")
+                    facts.append("  ✓ Key details: Kelambakkam, OMR, 3 Kms from Kelambakkam Junction, Pudupakkam")
+                    facts.append("")
+                
+                # Approval
+                approval = project_data.get("Approval", "").strip()
+                if approval:
+                    facts.append(f"APPROVAL: {approval}")
+                    facts.append("  ✓ Must be: DTCP & RERA Approved")
+                    facts.append("  ✗ CRITICAL ERROR: Wrong approval status = 0 score")
+                    facts.append("")
+                
+                # Pricing - CRITICAL
+                rate = project_data.get("Rate per sqft", "").strip()
+                if rate:
+                    facts.append("PRICING (CRITICAL - STRICT VALIDATION REQUIRED):")
+                    facts.append(f"  Reckoner Data: {rate}")
+                    facts.append("  ✓ CORRECT VALUES:")
+                    facts.append("     - Rs. 6000/- per sq.ft. (Early Bird Offer Price)")
+                    facts.append("     - Rs. 6300/- per sq.ft. (Actual Price)")
+                    facts.append("  ✗ CRITICAL ERROR - AUTOMATIC 0 SCORE:")
+                    facts.append("     - ANY price outside Rs. 6000-6300 range")
+                    facts.append("     - Examples of WRONG prices: Rs. 5500, Rs. 5000, Rs. 4500, Rs. 7000, Rs. 8000")
+                    facts.append("     - Even if agent says 'starting from Rs. 5500' = WRONG = 0 score")
+                    facts.append("")
+                
+                # Plot Sizes - CRITICAL
+                plot_size = project_data.get("Actual Plot Size", "").strip()
+                if plot_size:
+                    facts.append("PLOT SIZES (CRITICAL - STRICT VALIDATION REQUIRED):")
+                    facts.append(f"  Reckoner Data: {plot_size}")
+                    facts.append("  ✓ CORRECT VALUES:")
+                    facts.append("     - Minimum: 617 sq.ft. (650 sq.ft. or 671 sq.ft. also acceptable)")
+                    facts.append("     - Maximum: 3777 sq.ft.")
+                    facts.append("  ✗ CRITICAL ERROR - AUTOMATIC 0 SCORE:")
+                    facts.append("     - Minimum plot size below 617 sq.ft.")
+                    facts.append("     - Examples of WRONG minimum sizes: 500 sq.ft., 400 sq.ft., 550 sq.ft.")
+                    facts.append("     - Even if agent says 'starting from 500 sq.ft.' = WRONG = 0 score")
+                    facts.append("")
+                
+                # Price Range
+                price_onwards = project_data.get("Price Onwards", "").strip()
+                if price_onwards:
+                    facts.append(f"PRICE RANGE: {price_onwards}")
+                    facts.append("  ✓ Minimum: Rs. 42 Lakhs")
+                    facts.append("  ✓ Maximum: Rs. 2.45 Crores")
+                    facts.append("")
+                
+                # Land Extent
+                land_extent = project_data.get("Land Extent", "").strip()
+                if land_extent:
+                    facts.append(f"LAND EXTENT: {land_extent}")
+                    facts.append("  ✓ Must be: 12 Acres")
+                    facts.append("")
+                
+                # Total Units
+                total_units = project_data.get("Total Units", "").strip()
+                if total_units:
+                    facts.append(f"TOTAL PLOTS: {total_units}")
+                    facts.append("  ✓ Phase 2: 223 plots (Total project: 268 plots)")
+                    facts.append("")
+                
+                # Status
+                status = project_data.get("Status", "").strip()
+                if status:
+                    facts.append(f"STATUS: {status}")
+                    facts.append("  ✓ Must be: Ready to Construct")
+                    facts.append("")
         
-        # Location
-        location = project_data.get("Location", "").strip()
-        if location:
-            facts.append(f"LOCATION: {location}")
-            facts.append("  ✓ Key details: Kelambakkam, OMR, 3 Kms from Kelambakkam Junction, Pudupakkam")
-            facts.append("")
-        
-        # Approval
-        approval = project_data.get("Approval", "").strip()
-        if approval:
-            facts.append(f"APPROVAL: {approval}")
-            facts.append("  ✓ Must be: DTCP & RERA Approved")
-            facts.append("  ✗ CRITICAL ERROR: Wrong approval status = 0 score")
-            facts.append("")
-        
-        # Pricing - CRITICAL
-        rate = project_data.get("Rate per sqft", "").strip()
-        if rate:
-            facts.append("PRICING (CRITICAL - STRICT VALIDATION REQUIRED):")
-            facts.append(f"  Reckoner Data: {rate}")
-            facts.append("  ✓ CORRECT VALUES:")
-            facts.append("     - Rs. 6000/- per sq.ft. (Early Bird Offer Price)")
-            facts.append("     - Rs. 6300/- per sq.ft. (Actual Price)")
-            facts.append("  ✗ CRITICAL ERROR - AUTOMATIC 0 SCORE:")
-            facts.append("     - ANY price outside Rs. 6000-6300 range")
-            facts.append("     - Examples of WRONG prices: Rs. 5500, Rs. 5000, Rs. 4500, Rs. 7000, Rs. 8000")
-            facts.append("     - Even if agent says 'starting from Rs. 5500' = WRONG = 0 score")
-            facts.append("")
-        
-        # Plot Sizes - CRITICAL
-        plot_size = project_data.get("Actual Plot Size", "").strip()
-        if plot_size:
-            facts.append("PLOT SIZES (CRITICAL - STRICT VALIDATION REQUIRED):")
-            facts.append(f"  Reckoner Data: {plot_size}")
-            facts.append("  ✓ CORRECT VALUES:")
-            facts.append("     - Minimum: 617 sq.ft. (650 sq.ft. or 671 sq.ft. also acceptable)")
-            facts.append("     - Maximum: 3777 sq.ft.")
-            facts.append("  ✗ CRITICAL ERROR - AUTOMATIC 0 SCORE:")
-            facts.append("     - Minimum plot size below 617 sq.ft.")
-            facts.append("     - Examples of WRONG minimum sizes: 500 sq.ft., 400 sq.ft., 550 sq.ft.")
-            facts.append("     - Even if agent says 'starting from 500 sq.ft.' = WRONG = 0 score")
-            facts.append("")
-        
-        # Price Range
-        price_onwards = project_data.get("Price Onwards", "").strip()
-        if price_onwards:
-            facts.append(f"PRICE RANGE: {price_onwards}")
-            facts.append("  ✓ Minimum: Rs. 42 Lakhs")
-            facts.append("  ✓ Maximum: Rs. 2.45 Crores")
-            facts.append("")
-        
-        # Land Extent
-        land_extent = project_data.get("Land Extent", "").strip()
-        if land_extent:
-            facts.append(f"LAND EXTENT: {land_extent}")
-            facts.append("  ✓ Must be: 12 Acres")
-            facts.append("")
-        
-        # Total Units
-        total_units = project_data.get("Total Units", "").strip()
-        if total_units:
-            facts.append(f"TOTAL PLOTS: {total_units}")
-            facts.append("  ✓ Phase 2: 223 plots (Total project: 268 plots)")
-            facts.append("")
-        
-        # Status
-        status = project_data.get("Status", "").strip()
-        if status:
-            facts.append(f"STATUS: {status}")
-            facts.append("  ✓ Must be: Ready to Construct")
-            facts.append("")
-        
-        # Bank Loan
-        bank_loan = project_data.get("Bank Loan", "").strip()
-        if bank_loan:
-            facts.append(f"BANK LOAN: {bank_loan}")
-            facts.append("  ✓ Up to 90% loan available")
-            facts.append("")
-        
-        # USPs
-        usp = project_data.get("USP", "").strip()
-        if usp:
-            facts.append(f"USP: {usp}")
-            facts.append("")
-        
+                # Bank Loan
+                bank_loan = project_data.get("Bank Loan", "").strip()
+                if bank_loan:
+                    facts.append(f"BANK LOAN: {bank_loan}")
+                    facts.append("  ✓ Up to 90% loan available")
+                    facts.append("")
+                
+                # USPs
+                usp = project_data.get("USP", "").strip()
+                if usp:
+                    facts.append(f"USP: {usp}")
+                    facts.append("")
+                
                 # Features
                 features = project_data.get("Product Features", "").strip()
                 if features:
@@ -677,6 +677,16 @@ Unlike binary yes/no evaluation, this system uses GRANULAR SCORING where each pa
 - Use the scoring guides provided for each parameter
 - Award partial credit for partial execution
 - **NA (Not Applicable) = -1**: When a parameter is genuinely not applicable, mark it as NA by setting score to -1, which automatically awards FULL maximum points
+
+# FATAL PARAMETERS (CRITICAL GATING PARAMETERS)
+
+The following parameters are FATAL - if ANY of them score 0, the entire quality score will be set to 0:
+1. **Introduction of brand** (brand_intro): Brand name must be mentioned
+2. **No False Commitment / No Wrong Information** (project_knowledge_accuracy): Agent must provide accurate information
+3. **Professional Behaviour** (professional): Agent must maintain professional conduct
+4. **Avoid being Rude and Unprofessional** (tone_voice_modulation): Agent must not be rude or unprofessional
+
+**IMPORTANT**: These fatal parameters are evaluated normally and contribute to scoring, BUT if any of them scores 0, the final total score will automatically be set to 0 regardless of other parameter scores. Evaluate these parameters strictly and accurately.
 
 Example: If a parameter has max 12 points:
 - 12 = Excellent, complete, accurate execution
@@ -1016,6 +1026,55 @@ def score_transcript_v2(
         raise
 
 
+def check_fatal_parameters(
+    scoring_results: Dict[str, Any],
+    rubric: Dict[str, Any]
+) -> Tuple[bool, List[str]]:
+    """
+    Check fatal parameters. If any fatal parameter scores 0, the entire score should be 0.
+    
+    Fatal parameters (score 0 = fatal):
+    1. Introduction of brand (brand_intro)
+    2. No False Commitment (checked via project_knowledge_accuracy - wrong info indicates false commitment)
+    3. No Wrong Information (project_knowledge_accuracy)
+    4. Professional Behaviour (professional)
+    5. Avoid being Rude and Unprofessional (tone_voice_modulation)
+    
+    Returns:
+        Tuple of (is_fatal_failed, list of failed_fatal_params)
+    """
+    fatal_param_mapping = {
+        "brand_intro": "Introduction of brand",
+        "project_knowledge_accuracy": "No Wrong Information / No False Commitment",
+        "professional": "Professional Behaviour",
+        "tone_voice_modulation": "Avoid being Rude and Unprofessional"
+    }
+    
+    failed_fatal_params = []
+    
+    for param_id, param_description in fatal_param_mapping.items():
+        result = scoring_results.get(param_id, {})
+        param_score = result.get('score', 0)
+        
+        # Handle NA scoring (NA = -1 awards full points, so not fatal)
+        if param_score == -1:
+            continue
+        
+        # Check if score is 0 (fatal)
+        if param_score == 0:
+            failed_fatal_params.append(f"{param_description} ({param_id})")
+            logger.warning(f"FATAL PARAMETER FAILED: {param_description} ({param_id}) scored 0")
+    
+    is_fatal = len(failed_fatal_params) > 0
+    
+    if is_fatal:
+        logger.error(f"FATAL PARAMETERS FAILED - Score will be set to 0. Failed parameters: {', '.join(failed_fatal_params)}")
+    else:
+        logger.info("All fatal parameters passed - normal scoring will proceed")
+    
+    return is_fatal, failed_fatal_params
+
+
 def compile_final_report(
     scoring_results: Dict[str, Any],
     rubric: Dict[str, Any],
@@ -1024,8 +1083,24 @@ def compile_final_report(
 ) -> Dict[str, Any]:
     """
     Compile final scoring report with summary and detailed breakdowns.
+    Checks fatal parameters first - if any fatal parameter scores 0, total score is set to 0.
     """
+    # Define fatal parameters that gate the score but don't contribute to it
+    fatal_param_ids = {
+        "brand_intro",
+        "project_knowledge_accuracy", 
+        "professional",
+        "tone_voice_modulation"
+    }
+    
+    # Check fatal parameters first
+    is_fatal_failed, failed_fatal_params = check_fatal_parameters(scoring_results, rubric)
+    
+    # Total possible is always the rubric total (100)
+    # Fatal parameters are evaluated but don't contribute to the score calculation
+    # However, total_possible remains 100 for display purposes
     total_possible = rubric.get('total_points', 100)
+    
     total_awarded = 0
     
     # Organize results by category
@@ -1035,7 +1110,9 @@ def compile_final_report(
     for category in rubric.get('categories', []):
         cat_id = category.get('id')
         cat_name = category.get('name')
+        # Category max from rubric (includes all parameters)
         cat_max = category.get('max_points', 0)
+        # Category awarded excludes fatal parameters from calculation
         cat_awarded = 0
         cat_details = []
         
@@ -1043,6 +1120,7 @@ def compile_final_report(
             param_id = sub_param.get('id')
             param_name = sub_param.get('name')
             param_max = sub_param.get('max_points', 0)
+            is_fatal = param_id in fatal_param_ids
             
             # Get scoring result
             result = scoring_results.get(param_id, {})
@@ -1065,8 +1143,11 @@ def compile_final_report(
                 logger.warning(f"Score for {param_id} was above max ({param_score} > {param_max}), setting to {param_max}")
                 param_score = param_max
             
-            cat_awarded += param_score
-            total_awarded += param_score
+            # Only add to category and total if NOT a fatal parameter
+            # Fatal parameters are evaluated but don't contribute to score calculation
+            if not is_fatal:
+                cat_awarded += param_score
+                total_awarded += param_score
             
             param_detail = {
                 "id": param_id,
@@ -1079,7 +1160,8 @@ def compile_final_report(
                 "evidence": evidence,
                 "validation_notes": validation_notes,
                 "response": "V2",  # Indicator for V2 scoring
-                "is_na": is_na  # Indicator for NA (Not Applicable) scoring
+                "is_na": is_na,  # Indicator for NA (Not Applicable) scoring
+                "is_fatal": is_fatal  # Indicator that this is a fatal parameter (gates score but doesn't contribute)
             }
             
             cat_details.append(param_detail)
@@ -1093,24 +1175,43 @@ def compile_final_report(
             "parameters": cat_details
         }
     
+    # If any fatal parameter failed, set total score to 0
+    if is_fatal_failed:
+        logger.warning(f"FATAL PARAMETER CHECK: Setting total score to 0 due to failed fatal parameters: {', '.join(failed_fatal_params)}")
+        total_awarded = 0
+        # Note: We still keep all the parameter scores in detailed_scores for reference
+        # Only the total_score and percentage are set to 0
+    
     percentage = round((total_awarded / total_possible * 100), 2) if total_possible > 0 else 0
     
-    logger.info(f"Scoring complete: {total_awarded}/{total_possible} ({percentage}%)")
+    if is_fatal_failed:
+        logger.info(f"Scoring complete (FATAL FAILED): {total_awarded}/{total_possible} ({percentage}%) - Failed fatal params: {', '.join(failed_fatal_params)}")
+    else:
+        logger.info(f"Scoring complete: {total_awarded}/{total_possible} ({percentage}%)")
     
     # Return format compatible with existing UI
+    metadata = {
+        "model_used": OPENAI_MODEL,
+        "transcript_length": transcript_length,
+        "num_segments": num_segments,
+        "scoring_system": "granular_v2",
+        "version": "2.0"
+    }
+    
+    # Add fatal parameter information to metadata
+    if is_fatal_failed:
+        metadata["fatal_parameter_failed"] = True
+        metadata["failed_fatal_parameters"] = failed_fatal_params
+    else:
+        metadata["fatal_parameter_failed"] = False
+    
     return {
         "rubric_title": rubric.get('title', 'Empire Pre-Sales Call Quality Audit'),
         "total_points": total_possible,
         "total_score": total_awarded,
         "percentage": percentage,
-        "criteria_scores": detailed_scores,  # UI expects this
-        "metadata": {
-            "model_used": OPENAI_MODEL,
-            "transcript_length": transcript_length,
-            "num_segments": num_segments,
-            "scoring_system": "granular_v2",
-            "version": "2.0"
-        }
+        "criteria_scores": detailed_scores,  # UI expects this - includes all parameter scores for reference
+        "metadata": metadata
     }
 
 
