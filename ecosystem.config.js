@@ -2,10 +2,9 @@ module.exports = {
   apps: [
     {
       name: 'api',
-      script: '.venv/bin/uvicorn',
-      args: 'api.main:app --host 0.0.0.0 --port 8000',
-      cwd: '/home/ec2-user/InPerson-ReviewSys', // Update this path to your actual deployment path
-      interpreter: '.venv/bin/python',
+      script: '.venv/bin/python',
+      args: '-m uvicorn api.main:app --host 0.0.0.0 --port 8000',
+      cwd: '/home/ec2-user/inpersonSales-ReviewSys',
       instances: 1,
       exec_mode: 'fork',
       env: {
@@ -25,16 +24,10 @@ module.exports = {
     },
     {
       name: 'ui',
-      // Option 1: Using serve (install globally: npm install -g serve)
-      script: 'serve',
-      args: '-s ui/build -l 3000',
-      // Option 2: Using npx serve (no global install needed)
-      // script: 'npx',
-      // args: 'serve -s ui/build -l 3000',
-      // Option 3: Using Python HTTP server (if serve is not available)
-      // script: '.venv/bin/python',
-      // args: '-m http.server 3000 --directory ui/build',
-      cwd: '/home/ec2-user/InPerson-ReviewSys', // Update this path to your actual deployment path
+      // Using npx serve (no global install needed)
+      script: 'npx',
+      args: 'serve -s ui/build -l 3000',
+      cwd: '/home/ec2-user/inpersonSales-ReviewSys',
       instances: 1,
       exec_mode: 'fork',
       env: {
