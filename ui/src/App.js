@@ -2,7 +2,8 @@
 import './App.css'
 import logo from './assets/logo.png'
 
-const API_BASE = 'http://43.204.100.245:8000'
+// Use environment variable if available, otherwise use IP address
+const API_BASE = process.env.REACT_APP_API_BASE_URL || 'http://43.204.100.245:8000'
 
 function App() {
   const [activeView, setActiveView] = React.useState('dashboard')
