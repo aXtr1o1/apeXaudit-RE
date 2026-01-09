@@ -168,8 +168,8 @@ function App() {
     return 'Unknown'
   }
 
-  // Fetch dashboard data
-  const fetchDashboardData = React.useCallback(async () => {
+  // Fetch dashboard data - COMMENTED OUT
+  /* const fetchDashboardData = React.useCallback(async () => {
     try {
       setLoading(true)
       setError('')
@@ -212,10 +212,10 @@ function App() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, []) */
 
-  // Fetch Executive Board data
-  const fetchExecutiveBoardData = React.useCallback(async () => {
+  // Fetch Executive Board data - COMMENTED OUT
+  /* const fetchExecutiveBoardData = React.useCallback(async () => {
     try {
       // Build agent filter for API calls - pass empty string or 'All' when "All" is selected
       const agentParam = selectedAgent && selectedAgent !== 'All' ? selectedAgent : ''
@@ -257,18 +257,19 @@ function App() {
     } catch (e) {
       console.error('Executive Board fetch error:', e)
     }
-  }, [selectedAgent, selectedTeam])
+  }, [selectedAgent, selectedTeam]) */
 
-  React.useEffect(() => {
+  // Dashboard useEffect - COMMENTED OUT
+  /* React.useEffect(() => {
     if (activeView !== 'call-audit' && activeView !== 'executive-board') {
       fetchDashboardData()
       const interval = setInterval(fetchDashboardData, 30000)
       return () => clearInterval(interval)
     }
-  }, [fetchDashboardData, activeView])
+  }, [fetchDashboardData, activeView]) */
 
-  // Fetch deal details for clicked call
-  const fetchCallDetails = React.useCallback(async (dealId, callData) => {
+  // Fetch deal details for clicked call - COMMENTED OUT
+  /* const fetchCallDetails = React.useCallback(async (dealId, callData) => {
     try {
       setLoadingCallDetails(true)
       // Try new call-records endpoint first, fallback to old endpoint
@@ -319,9 +320,10 @@ function App() {
     } finally {
       setLoadingCallDetails(false)
     }
-  }, [])
+  }, []) */
 
-  React.useEffect(() => {
+  // Executive Board useEffect - COMMENTED OUT
+  /* React.useEffect(() => {
     if (activeView === 'executive-board') {
       // Clear any old chart data first
       setPieChartData([])
@@ -331,10 +333,10 @@ function App() {
       const interval = setInterval(fetchExecutiveBoardData, 30000)
       return () => clearInterval(interval)
     }
-  }, [fetchExecutiveBoardData, activeView])
+  }, [fetchExecutiveBoardData, activeView]) */
 
-  // Chart calculations
-  const chartData = React.useMemo(() => {
+  // Chart calculations - COMMENTED OUT
+  /* const chartData = React.useMemo(() => {
     if (!performanceData || performanceData.length === 0) {
       return { points: [], maxValue: 100, hasData: false }
     }
@@ -361,7 +363,7 @@ function App() {
     })
     
     return { points, maxValue, hasData: true }
-  }, [performanceData])
+  }, [performanceData]) */
 
   // Call Audit functions
   const resetForNewInput = React.useCallback(() => {
