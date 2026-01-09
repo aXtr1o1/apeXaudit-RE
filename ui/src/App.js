@@ -1,33 +1,40 @@
 ﻿import React from 'react'
 import './App.css'
 import logo from './assets/logo.png'
+import { NotificationContainer } from './NotificationSystem'
 
 // Use environment variable if available, otherwise use IP address
 const API_BASE = process.env.REACT_APP_API_BASE_URL || 'http://43.204.100.245:8000'
 
 function App() {
-  const [activeView, setActiveView] = React.useState('dashboard')
-  const [dashboardStats, setDashboardStats] = React.useState({ total_calls: 0, average_score: 0, pass_percentage: 0 })
-  const [performanceData, setPerformanceData] = React.useState([])
-  const [executives, setExecutives] = React.useState([])
-  const [callRecordings, setCallRecordings] = React.useState([])
-  const [pieChartData, setPieChartData] = React.useState([])
-  const [barChartData, setBarChartData] = React.useState([])
-  const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState('')
-  const [searchQuery, setSearchQuery] = React.useState('')
+  const [activeView, setActiveView] = React.useState('call-audit') // Changed default to call-audit
   
-  // Executive Board filters - default to Lakshmi
-  const [selectedAgent, setSelectedAgent] = React.useState('Lakshmi')
-  const [selectedTeam, setSelectedTeam] = React.useState('')
-  const [agentsList, setAgentsList] = React.useState([])
-  const [teamsList, setTeamsList] = React.useState([])
-  const [allCallRecordings, setAllCallRecordings] = React.useState([])
-  const [selectedCallResult, setSelectedCallResult] = React.useState(null)
-  const [isExecutiveRubricOpen, setIsExecutiveRubricOpen] = React.useState(false)
-  const [loadingCallDetails, setLoadingCallDetails] = React.useState(false)
-  const [showSuggestions, setShowSuggestions] = React.useState(false)
-  const [highlightedIndex, setHighlightedIndex] = React.useState(-1)
+  // Dashboard state - COMMENTED OUT
+  // const [dashboardStats, setDashboardStats] = React.useState({ total_calls: 0, average_score: 0, pass_percentage: 0 })
+  // const [performanceData, setPerformanceData] = React.useState([])
+  // const [executives, setExecutives] = React.useState([])
+  // const [callRecordings, setCallRecordings] = React.useState([])
+  // const [pieChartData, setPieChartData] = React.useState([])
+  // const [barChartData, setBarChartData] = React.useState([])
+  // const [loading, setLoading] = React.useState(true)
+  // const [error, setError] = React.useState('')
+  // const [searchQuery, setSearchQuery] = React.useState('')
+  
+  // Executive Board filters - COMMENTED OUT
+  // const [selectedAgent, setSelectedAgent] = React.useState('Lakshmi')
+  // const [selectedTeam, setSelectedTeam] = React.useState('')
+  // const [agentsList, setAgentsList] = React.useState([])
+  // const [teamsList, setTeamsList] = React.useState([])
+  // const [allCallRecordings, setAllCallRecordings] = React.useState([])
+  // const [selectedCallResult, setSelectedCallResult] = React.useState(null)
+  // const [isExecutiveRubricOpen, setIsExecutiveRubricOpen] = React.useState(false)
+  // const [loadingCallDetails, setLoadingCallDetails] = React.useState(false)
+  // const [showSuggestions, setShowSuggestions] = React.useState(false)
+  // const [highlightedIndex, setHighlightedIndex] = React.useState(-1)
+  
+  // Notification system state
+  const [notifications, setNotifications] = React.useState([])
+  const [error, setError] = React.useState('')
   
   // Call Audit state
   const [audioFile, setAudioFile] = React.useState(null)
@@ -57,6 +64,25 @@ function App() {
   
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
+
+  // Notification system functions
+  const showNotification = React.useCallback((type, title, message, duration = 5000) => {
+    const id = Date.now() + Math.random()
+    const notification = { id, type, title, message, timestamp: new Date() }
+    setNotifications(prev => [...prev, notification])
+    
+    if (duration > 0) {
+      setTimeout(() => {
+        setNotifications(prev => prev.filter(n => n.id !== id))
+      }, duration)
+    }
+    
+    return id
+  }, [])
+
+  const removeNotification = React.useCallback((id) => {
+    setNotifications(prev => prev.filter(n => n.id !== id))
+  }, [])
 
   // Simple renderer to turn **bold** markers into <strong> for readability
   const renderWithBold = (value) => {
@@ -361,15 +387,20 @@ function App() {
     setTextFile(file)
     setAudioFile(null)
     resetForNewInput()
+    showNotification('info', 'File Upload', `Processing text file: ${file.name}`, 3000)
     const reader = new FileReader()
     reader.onload = () => {
-      setTranscript(String(reader.result || ''))
+      const content = String(reader.result || '')
+      setTranscript(content)
+      showNotification('success', 'File Uploaded Successfully', `Text file "${file.name}" loaded successfully. ${content.length} characters read.`, 4000)
     }
     reader.onerror = () => {
-      setError(`Unable to read ${file.name}`)
+      const errorMsg = `Unable to read ${file.name}`
+      setError(errorMsg)
+      showNotification('error', 'File Upload Error', errorMsg, 6000)
     }
     reader.readAsText(file)
-  }, [resetForNewInput])
+  }, [resetForNewInput, showNotification])
 
   const loadAudioFile = React.useCallback((file) => {
     if (!file) {
@@ -381,7 +412,9 @@ function App() {
     setAudioFile(file)
     setTextFile(null)
     resetForNewInput()
-  }, [resetForNewInput])
+    const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2)
+    showNotification('info', 'Audio File Selected', `Audio file "${file.name}" (${fileSizeMB} MB) ready for transcription.`, 3000)
+  }, [resetForNewInput, showNotification])
 
   const onAudioSelected = (e) => {
     const f = e.target.files && e.target.files[0]
@@ -418,16 +451,22 @@ function App() {
     } else if (file.type === 'text/plain' || name.toLowerCase().endsWith('.txt')) {
       loadTextFile(file)
     } else {
-      setError(`Unsupported file type: ${name}`)
+      const errorMsg = `Unsupported file type: ${name}`
+      setError(errorMsg)
+      showNotification('error', 'Unsupported File Type', `File "${name}" is not supported. Please upload an audio file (.wav, .mp3, .m4a, .aac, .ogg) or text file (.txt).`, 6000)
     }
   }
 
   const transcribeAudio = async () => {
-    if (!audioFile) return
+    if (!audioFile) {
+      showNotification('warning', 'No Audio File', 'Please select an audio file before starting transcription.', 4000)
+      return
+    }
     setIsTranscribing(true)
     setError('')
     setStage('uploading')
     setUploadPct(0)
+    showNotification('info', 'Transcription Started', `Starting transcription process for "${audioFile.name}". Please wait...`, 0)
     try {
       await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest()
@@ -473,9 +512,11 @@ function App() {
                   console.log(`Last segment:`, json.speaker_segments[json.speaker_segments.length - 1])
                   
                   setTranscript(formattedTranscript)
+                  showNotification('success', 'Transcription Completed', `Successfully transcribed audio. Detected ${json.speaker_count || json.speaker_segments.length} speaker(s), ${json.speaker_segments.length} segments, duration: ${formatTime(json.duration)}.`, 6000)
                 } else {
                   setSpeakerSegments([])
                   setTranscriptionMetadata(null)
+                  showNotification('warning', 'Transcription Completed', 'Transcription completed but no speaker segments were detected.', 5000)
                 }
               } else {
                 reject(new Error('No transcription received from API'))
@@ -497,7 +538,9 @@ function App() {
         xhr.send(form)
       })
     } catch (e) {
-      setError(e?.message || 'Audio transcription failed')
+      const errorMsg = e?.message || 'Audio transcription failed'
+      setError(errorMsg)
+      showNotification('error', 'Transcription Failed', `Failed to transcribe audio: ${errorMsg}. Please check your file and try again.`, 8000)
     } finally {
       setIsTranscribing(false)
     }
