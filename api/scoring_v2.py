@@ -1044,9 +1044,9 @@ def check_fatal_parameters(
         Tuple of (is_fatal_failed, list of failed_fatal_params)
     """
     fatal_param_mapping = {
-        "brand_intro": "Introduction of brand",
-        "project_knowledge_accuracy": "No Wrong Information / No False Commitment",
-        "professional": "Professional Behaviour",
+        "brand_intro": "No introduction of brand",
+        "project_knowledge_accuracy": "Wrong Information / False Commitment",
+        "professional": "No Professional Behaviour",
         "tone_voice_modulation": "Avoid being Rude and Unprofessional"
     }
     
