@@ -742,7 +742,7 @@ function App() {
         )} */}
 
         {/* Dashboard View - COMMENTED OUT */}
-        {false && activeView === 'dashboard' && (
+        {/* {activeView === 'dashboard' && (
           <div className="dashboard-content">
             <div className="metrics-row">
               <div className="metric-card">
@@ -881,21 +881,24 @@ function App() {
               </div>
             </div>
           </div>
-        )}
+        )} */}
         {/* End of Dashboard View - COMMENTED OUT */}
 
-        {/* Loading indicator for call details - shown from any view */}
-        {loadingCallDetails && (
+        {/* Loading indicator for call details - COMMENTED OUT */}
+        {/* {loadingCallDetails && (
           <div className="loading-overlay">
             <div className="loading-card">
               <div className="spinner" />
               <div>Loading call details...</div>
             </div>
           </div>
-        )}
+        )} */}
 
         {/* Executive Board Rubric Popup - COMMENTED OUT */}
-        {false && isExecutiveRubricOpen && selectedCallResult && selectedCallResult.result && (() => {
+        {false && (() => {
+          const _isExecutiveRubricOpen = false
+          const _selectedCallResult = null
+          return _isExecutiveRubricOpen && _selectedCallResult && _selectedCallResult.result && (() => {
           const result = selectedCallResult.result
           const callData = selectedCallResult.callData
           const dealData = selectedCallResult.dealData
@@ -1194,11 +1197,14 @@ function App() {
               </div>
             </div>
           )
+        })()
         })()}
         {/* End of Executive Board Rubric Popup - COMMENTED OUT */}
 
         {/* Executive Board View - COMMENTED OUT */}
-        {false && activeView === 'executive-board' && (
+        {false && (() => {
+          const _activeView = 'call-audit'
+          return _activeView === 'executive-board' && (
           <div className="executive-board-content">
             <div className="top-bar">
               <div className="search-container">
@@ -1539,7 +1545,8 @@ function App() {
                   </div>
                 </div>
           </div>
-        )}
+        )
+        })()}
         {/* End of Executive Board View - COMMENTED OUT */}
 
         {activeView === 'call-audit' && (
