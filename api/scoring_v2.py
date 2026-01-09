@@ -1202,10 +1202,15 @@ def compile_final_report(
     if is_fatal_failed:
         metadata["fatal_parameter_failed"] = True
         metadata["failed_fatal_parameters"] = failed_fatal_params
+        # Create a user-friendly fatal error reason message
+        fatal_reason = f"Score set to 0 due to FATAL parameter failure(s): {', '.join(failed_fatal_params)}"
+        metadata["fatal_error_reason"] = fatal_reason
     else:
         metadata["fatal_parameter_failed"] = False
+        metadata["fatal_error_reason"] = None
     
-    return {
+    # Build return object with fatal error information at top level for easy access
+    result = {
         "rubric_title": rubric.get('title', 'Empire Pre-Sales Call Quality Audit'),
         "total_points": total_possible,
         "total_score": total_awarded,
@@ -1213,6 +1218,13 @@ def compile_final_report(
         "criteria_scores": detailed_scores,  # UI expects this - includes all parameter scores for reference
         "metadata": metadata
     }
+    
+    # Add fatal error reason at top level for easy UI access
+    if is_fatal_failed:
+        result["fatal_error_reason"] = metadata["fatal_error_reason"]
+        result["failed_fatal_parameters"] = failed_fatal_params
+    
+    return result
 
 
 def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = None) -> Dict[str, Any]:

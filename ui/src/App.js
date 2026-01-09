@@ -258,6 +258,10 @@ function App() {
       
       // Format the data to match the result structure used in Call Audit
       const criteria_scores = dealData.criteria_scores || []
+      // Extract fatal error info from metadata if available
+      const metadata = dealData.metadata || {}
+      const fatalErrorReason = metadata.fatal_error_reason || (metadata.fatal_parameter_failed && metadata.failed_fatal_parameters ? 
+        `Score set to 0 due to FATAL parameter failure(s): ${metadata.failed_fatal_parameters.join(', ')}` : null)
       const formattedResult = {
         rubric_title: 'Empire Pre-Sales Call — Quality Rubric',
         total_points: dealData.rubric_max_score || 100,
@@ -270,8 +274,10 @@ function App() {
           points_awarded: c.points_awarded || 0,
           rationale: c.rationale || ''
         })),
-        metadata: { transcript: dealData.transcript || '', deal_id: dealData.deal_id },
-        passed: (dealData.rubric_percentage || 0) >= 60
+        metadata: { transcript: dealData.transcript || '', deal_id: dealData.deal_id, ...metadata },
+        passed: (dealData.rubric_percentage || 0) >= 60,
+        fatal_error_reason: fatalErrorReason,
+        failed_fatal_parameters: metadata.failed_fatal_parameters || []
       }
       
       setSelectedCallResult({
@@ -542,7 +548,9 @@ function App() {
         })),
         metadata: json.metadata || {},
         passed: (json.percentage || 0) >= 60,
-        yes_no_na_responses: json.yes_no_na_responses || {}
+        yes_no_na_responses: json.yes_no_na_responses || {},
+        fatal_error_reason: json.fatal_error_reason || null,
+        failed_fatal_parameters: json.failed_fatal_parameters || []
       })
     } catch (e) {
       setError(e?.message || 'Scoring failed')
@@ -982,6 +990,22 @@ function App() {
                       >
                         {result.total_score} / {result.total_points}
                       </div>
+                      {result.fatal_error_reason && result.total_score === 0 && (
+                        <div style={{
+                          marginTop: '12px',
+                          padding: '10px',
+                          background: '#fef2f2',
+                          border: '2px solid #ef4444',
+                          borderRadius: '6px',
+                          color: '#991b1b',
+                          fontSize: '11px',
+                          lineHeight: '1.4',
+                          fontWeight: 600
+                        }}>
+                          <div style={{ marginBottom: '4px', fontWeight: 700 }}>⚠️ FATAL ERROR</div>
+                          <div style={{ fontWeight: 500 }}>{result.fatal_error_reason}</div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1586,6 +1610,27 @@ function App() {
                   </span>
                   {criteria.length ? ' | Click for details' : ''}
                 </div>
+                {result && result.fatal_error_reason && result.total_score === 0 && (
+                  <div style={{
+                    marginTop: '16px',
+                    padding: '12px',
+                    background: '#fef2f2',
+                    border: '2px solid #ef4444',
+                    borderRadius: '8px',
+                    color: '#991b1b',
+                    fontSize: '13px',
+                    lineHeight: '1.5',
+                    fontWeight: 600
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                      <span style={{ fontSize: '16px', lineHeight: '1' }}>⚠️</span>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ marginBottom: '4px', fontWeight: 700 }}>FATAL ERROR - Score Set to 0</div>
+                        <div style={{ fontWeight: 500 }}>{result.fatal_error_reason}</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </section>
 
               <section className="tile tile-transcript">
@@ -1798,6 +1843,22 @@ function App() {
                           >
                             {result.total_score} / {result.total_points}
                           </div>
+                          {result.fatal_error_reason && result.total_score === 0 && (
+                            <div style={{
+                              marginTop: '12px',
+                              padding: '10px',
+                              background: '#fef2f2',
+                              border: '2px solid #ef4444',
+                              borderRadius: '6px',
+                              color: '#991b1b',
+                              fontSize: '11px',
+                              lineHeight: '1.4',
+                              fontWeight: 600
+                            }}>
+                              <div style={{ marginBottom: '4px', fontWeight: 700 }}>⚠️ FATAL ERROR</div>
+                              <div style={{ fontWeight: 500 }}>{result.fatal_error_reason}</div>
+                            </div>
+                          )}
                         </div>
                       </div>
 
