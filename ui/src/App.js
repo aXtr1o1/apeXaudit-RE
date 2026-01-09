@@ -593,7 +593,8 @@ function App() {
         passed: (json.percentage || 0) >= 60,
         yes_no_na_responses: json.yes_no_na_responses || {},
         fatal_error_reason: json.fatal_error_reason || null,
-        failed_fatal_parameters: json.failed_fatal_parameters || []
+        failed_fatal_parameters: json.failed_fatal_parameters || [],
+        failed_fatal_details: json.failed_fatal_details || []
       })
     } catch (e) {
       setError(e?.message || 'Scoring failed')
@@ -716,14 +717,18 @@ function App() {
       </div>
 
       <div className="erp-main">
-        {loading && activeView !== 'call-audit' && (
+        {/* Notification Container */}
+        <NotificationContainer notifications={notifications} onClose={removeNotification} />
+
+        {/* Dashboard loading - COMMENTED OUT */}
+        {/* {loading && activeView !== 'call-audit' && (
           <div className="loading-overlay">
             <div className="loading-card">
               <div className="spinner" />
               <div>Loading dashboard...</div>
             </div>
           </div>
-        )}
+        )} */}
 
         {/* Temporarily commented out error banner - keeping screen empty on fetch errors */}
         {/* {error && (
@@ -732,7 +737,8 @@ function App() {
           </div>
         )} */}
 
-        {activeView === 'dashboard' && (
+        {/* Dashboard View - COMMENTED OUT */}
+        {false && activeView === 'dashboard' && (
           <div className="dashboard-content">
             <div className="metrics-row">
               <div className="metric-card">
@@ -872,6 +878,7 @@ function App() {
             </div>
           </div>
         )}
+        {/* End of Dashboard View - COMMENTED OUT */}
 
         {/* Loading indicator for call details - shown from any view */}
         {loadingCallDetails && (
@@ -883,8 +890,8 @@ function App() {
           </div>
         )}
 
-        {/* Executive Board Rubric Popup - shown from any view */}
-        {isExecutiveRubricOpen && selectedCallResult && selectedCallResult.result && (() => {
+        {/* Executive Board Rubric Popup - COMMENTED OUT */}
+        {false && isExecutiveRubricOpen && selectedCallResult && selectedCallResult.result && (() => {
           const result = selectedCallResult.result
           const callData = selectedCallResult.callData
           const dealData = selectedCallResult.dealData
@@ -1184,8 +1191,10 @@ function App() {
             </div>
           )
         })()}
+        {/* End of Executive Board Rubric Popup - COMMENTED OUT */}
 
-        {activeView === 'executive-board' && (
+        {/* Executive Board View - COMMENTED OUT */}
+        {false && activeView === 'executive-board' && (
           <div className="executive-board-content">
             <div className="top-bar">
               <div className="search-container">
@@ -1527,6 +1536,7 @@ function App() {
                 </div>
           </div>
         )}
+        {/* End of Executive Board View - COMMENTED OUT */}
 
         {activeView === 'call-audit' && (
           <div className="call-audit-content">
