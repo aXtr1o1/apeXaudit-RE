@@ -695,18 +695,20 @@ function App() {
           <div className="sidebar-subtitle">ReaaEstate Pre-Sales Call Audit System</div>
         </div>
         <nav className="sidebar-nav">
-          <button
+          {/* Dashboard button - COMMENTED OUT */}
+          {/* <button
             className={`nav-item ${activeView === 'dashboard' ? 'active' : ''}`}
             onClick={() => setActiveView('dashboard')}
           >
             Dashboard
-          </button>
-          <button
+          </button> */}
+          {/* Executive Board button - COMMENTED OUT */}
+          {/* <button
             className={`nav-item ${activeView === 'executive-board' ? 'active' : ''}`}
             onClick={() => setActiveView('executive-board')}
           >
             Executive Board
-          </button>
+          </button> */}
           <button
             className={`nav-item ${activeView === 'call-audit' ? 'active' : ''}`}
             onClick={() => setActiveView('call-audit')}
