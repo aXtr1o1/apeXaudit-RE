@@ -427,12 +427,22 @@ function App() {
 
   const onAudioSelected = (e) => {
     const f = e.target.files && e.target.files[0]
-    loadAudioFile(f || null)
+    // Only update if a file was actually selected (not canceled)
+    if (f) {
+      loadAudioFile(f)
+    }
+    // Reset the input value so the same file can be selected again if needed
+    e.target.value = ''
   }
 
   const onTextSelected = (e) => {
     const f = e.target.files && e.target.files[0]
-    loadTextFile(f || null)
+    // Only update if a file was actually selected (not canceled)
+    if (f) {
+      loadTextFile(f)
+    }
+    // Reset the input value so the same file can be selected again if needed
+    e.target.value = ''
   }
 
   const handleDragOver = (event) => {
