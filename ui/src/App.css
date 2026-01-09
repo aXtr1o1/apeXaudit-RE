@@ -911,6 +911,34 @@
   box-shadow: 0 12px 24px rgba(255, 107, 157, 0.2);
 }
 
+.drop-zone.file-selected {
+  border-color: #4A4A4A;
+  border-style: solid;
+  background: #f0f0f0;
+  padding: 32px 24px;
+}
+
+.drop-zone.file-selected:hover {
+  border-color: #333333;
+  background: #e9ecef;
+  box-shadow: 0 8px 20px rgba(74, 74, 74, 0.15);
+}
+
+.file-selected-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #4A4A4A;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: bold;
+  margin-bottom: 8px;
+  box-shadow: 0 2px 8px rgba(74, 74, 74, 0.2);
+}
+
 .drop-icon {
   font-size: 13px;
   font-weight: 600;
@@ -919,10 +947,39 @@
   color: #2563eb;
 }
 
+.drop-zone.file-selected .drop-icon {
+  color: #4A4A4A;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
 .drop-text {
   font-size: 14px;
   color: #000;
   font-weight: 500;
+}
+
+.drop-text.file-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+  margin-top: 4px;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+.file-size {
+  font-size: 12px;
+  color: #666;
+  margin-top: 4px;
+  font-weight: 500;
+}
+
+.file-change-hint {
+  font-size: 11px;
+  color: #999;
+  margin-top: 8px;
+  font-style: italic;
 }
 
 .audit-grid {

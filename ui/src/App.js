@@ -1604,15 +1604,30 @@ function App() {
             </div>
 
             <div
-              className={`drop-zone ${isDragActive ? 'drag-active' : ''}`}
+              className={`drop-zone ${isDragActive ? 'drag-active' : ''} ${audioFile || textFile ? 'file-selected' : ''}`}
               onClick={() => audioInputRef.current?.click()}
               onDragEnter={handleDragOver}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleFileDrop}
             >
-              <div className="drop-icon">Upload</div>
-              <div className="drop-text">Drag & drop audio or .txt files here</div>
+              {audioFile || textFile ? (
+                <>
+                  <div className="file-selected-icon">✓</div>
+                  <div className="drop-icon">File Selected</div>
+                  <div className="drop-text file-name">{audioFile?.name || textFile?.name}</div>
+                  <div className="file-size">
+                    {audioFile ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB` : ''}
+                    {textFile ? `${(textFile.size / 1024).toFixed(2)} KB` : ''}
+                  </div>
+                  <div className="file-change-hint">Click to change file</div>
+                </>
+              ) : (
+                <>
+                  <div className="drop-icon">Upload</div>
+                  <div className="drop-text">Drag & drop audio or .txt files here</div>
+                </>
+              )}
             </div>
 
             {isBusy && (
