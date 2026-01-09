@@ -34,7 +34,8 @@ function App() {
   
   // Notification system state
   const [notifications, setNotifications] = React.useState([])
-  const [error, setError] = React.useState('')
+  // eslint-disable-next-line no-unused-vars
+  const [error, setError] = React.useState('') // setError is used, error variable is not
   
   // Call Audit state
   const [audioFile, setAudioFile] = React.useState(null)
@@ -48,11 +49,15 @@ function App() {
   const [isFinalizing, setIsFinalizing] = React.useState(false)
   const [stage, setStage] = React.useState('idle')
   const [uploadPct, setUploadPct] = React.useState(0)
-  const [dealId, setDealId] = React.useState('')
-  const [clientName, setClientName] = React.useState('')
+  // eslint-disable-next-line no-unused-vars
+  const [dealId, setDealId] = React.useState('') // Reserved for future use
+  // eslint-disable-next-line no-unused-vars
+  const [clientName, setClientName] = React.useState('') // Reserved for future use
   const [salesRep, setSalesRep] = React.useState('')
-  const [callDate, setCallDate] = React.useState('')
-  const [dealReview, setDealReview] = React.useState(null)
+  // eslint-disable-next-line no-unused-vars
+  const [callDate, setCallDate] = React.useState('') // Reserved for future use
+  // eslint-disable-next-line no-unused-vars
+  const [dealReview, setDealReview] = React.useState(null) // Reserved for future use
   const [finalReport, setFinalReport] = React.useState(null)
   const [isRubricOpen, setIsRubricOpen] = React.useState(false)
   const [isDragActive, setIsDragActive] = React.useState(false)
@@ -60,7 +65,8 @@ function App() {
   const [activeExecutiveTab, setActiveExecutiveTab] = React.useState('scores') // For Executive Board popup
   const [executiveExpandedIds, setExecutiveExpandedIds] = React.useState({})
   const [auditExpandedIds, setAuditExpandedIds] = React.useState({})
-  const [scoringVersion, setScoringVersion] = React.useState('v2') // 'v1' or 'v2'
+  // eslint-disable-next-line no-unused-vars
+  const [scoringVersion, setScoringVersion] = React.useState('v2') // Reserved for future use
   
   const audioInputRef = React.useRef(null)
   const textInputRef = React.useRef(null)
@@ -898,10 +904,12 @@ function App() {
         {false && (() => {
           const _isExecutiveRubricOpen = false
           const _selectedCallResult = null
+          const setIsExecutiveRubricOpen = () => {}
           return _isExecutiveRubricOpen && _selectedCallResult && _selectedCallResult.result && (() => {
-          const result = selectedCallResult.result
-          const callData = selectedCallResult.callData
-          const dealData = selectedCallResult.dealData
+          const selectedCallResult = _selectedCallResult
+          const result = selectedCallResult?.result
+          const callData = selectedCallResult?.callData
+          const dealData = selectedCallResult?.dealData
           
           // Extract report data from dealData
           let reportData = null
@@ -1204,6 +1212,22 @@ function App() {
         {/* Executive Board View - COMMENTED OUT */}
         {false && (() => {
           const _activeView = 'call-audit'
+          const searchQuery = ''
+          const setSearchQuery = () => {}
+          const setShowSuggestions = () => {}
+          const setHighlightedIndex = () => {}
+          const highlightedIndex = -1
+          const showSuggestions = false
+          const agentsList = []
+          const allCallRecordings = []
+          const selectedAgent = ''
+          const setSelectedAgent = () => {}
+          const teamsList = []
+          const selectedTeam = ''
+          const setSelectedTeam = () => {}
+          const fetchCallDetails = () => {}
+          const pieChartData = []
+          const barChartData = []
           return _activeView === 'executive-board' && (
           <div className="executive-board-content">
             <div className="top-bar">
