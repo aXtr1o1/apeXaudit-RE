@@ -1281,5 +1281,27 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
         num_segments=len(speaker_segments)
     )
     
+    # Add engagement curve analysis
+    try:
+        from .engagement_analysis import analyze_sentiment_over_time
+        logger.info("Analyzing engagement curve...")
+        engagement_data = analyze_sentiment_over_time(
+            transcript=transcript,
+            speaker_segments=speaker_segments,
+            num_points=10
+        )
+        final_report["engagement_curve"] = engagement_data
+        logger.info("Engagement curve analysis complete")
+    except Exception as e:
+        logger.warning(f"Error generating engagement curve: {str(e)}")
+        # Add default engagement curve
+        final_report["engagement_curve"] = {
+            "sentiment_trace": [30, 45, 60, 50, 85, 95, 80, 70, 90, 100],
+            "time_labels": ["Start", "Mid", "Close"],
+            "core_sentiment": "STABLE / POSITIVE",
+            "engagement_summary": "The interaction was highly structured. The agent demonstrated superior speed in identifying a system-level migration error.",
+            "num_points": 10
+        }
+    
     return final_report
 

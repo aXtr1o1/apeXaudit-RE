@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { 
   Check, 
   X, 
@@ -30,40 +30,62 @@ const COLORS = {
   border: '#E0E0E0',
 };
 
-// --- MOCK DATA ---
-const MOCK_TRANSCRIPT = [
-  { time: '00:02', speaker: 'Agent', text: 'Thank you for calling Apex Support, this is Sarah. How can I help you today?' },
-  { time: '00:08', speaker: 'Client', text: 'Hi Sarah, I’m calling because I’m having trouble accessing my dashboard after the latest update.' },
-  { time: '00:15', speaker: 'Agent', text: 'I’m sorry to hear that. I can certainly help you look into that. May I have your account ID?' },
-  { time: '00:22', speaker: 'Client', text: 'Sure, it is AX-99201. I’ve tried clearing my cache but it didn’t work.' },
-  { time: '00:30', speaker: 'Agent', text: 'Got it. I see the issue here. It looks like a permission flag was reset during the migration. I’ve just updated it. Can you try logging in now?' },
-  { time: '00:45', speaker: 'Client', text: 'Oh, it works now! That was much faster than I expected. Thank you.' },
-];
+// --- API CONFIGURATION ---
+const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
-const SCORING_DATA = {
-  globalParams: [
-    { 
-      name: 'Security & Compliance', 
-      subs: [
-        { name: 'Identity Verification', score: 10, max: 10 },
-        { name: 'Policy Disclosure', score: 10, max: 10 },
-      ]
+// --- API FUNCTIONS ---
+const transcribeAudio = async (file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  
+  const response = await fetch(`${API_BASE_URL}/transcribe-audio`, {
+    method: 'POST',
+    body: formData,
+  });
+  
+  if (!response.ok) {
+    throw new Error(`Transcription failed: ${response.statusText}`);
+  }
+  
+  return await response.json();
+};
+
+const scoreTranscript = async (transcriptData) => {
+  const response = await fetch(`${API_BASE_URL}/score-transcript`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
     },
-    { 
-      name: 'Technical Resolution', 
-      subs: [
-        { name: 'Diagnostic Accuracy', score: 18, max: 20 },
-        { name: 'Resolution Timeframe', score: 28, max: 30 },
-      ]
+    body: JSON.stringify({
+      ...transcriptData,
+      version: 'v2',
+    }),
+  });
+  
+  if (!response.ok) {
+    throw new Error(`Scoring failed: ${response.statusText}`);
+  }
+  
+  return await response.json();
+};
+
+const generateReport = async (transcriptData, scoreData) => {
+  const response = await fetch(`${API_BASE_URL}/generate-report`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
     },
-    { 
-      name: 'Communication Quality', 
-      subs: [
-        { name: 'Tone Consistency', score: 15, max: 20 },
-        { name: 'Active Listening', score: 10, max: 10 },
-      ]
-    }
-  ]
+    body: JSON.stringify({
+      transcript_data: transcriptData,
+      score_data: scoreData,
+    }),
+  });
+  
+  if (!response.ok) {
+    throw new Error(`Report generation failed: ${response.statusText}`);
+  }
+  
+  return await response.json();
 };
 
 // --- SUB-COMPONENTS ---
@@ -146,6 +168,14 @@ export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState('scores');
   const [isProcessing, setIsProcessing] = useState(false);
+  
+  // Data state
+  const [audioFile, setAudioFile] = useState(null);
+  const [transcriptData, setTranscriptData] = useState(null);
+  const [scoringData, setScoringData] = useState(null);
+  const [engagementCurve, setEngagementCurve] = useState(null);
+  const [reportData, setReportData] = useState(null);
+  const [error, setError] = useState(null);
 
   const steps = [
     { id: 1, label: 'Choose Audio' },
@@ -161,13 +191,91 @@ export default function App() {
     }
   };
 
-  const nextStep = () => {
+  const handleFileUpload = async (file) => {
+    if (!file) return;
+    
+    setAudioFile(file);
     setIsProcessing(true);
-    setTimeout(() => {
+    setError(null);
+    
+    try {
+      // Step 1: Transcribe
+      const transcriptionResult = await transcribeAudio(file);
+      setTranscriptData(transcriptionResult);
+      setCompletedSteps([1]);
+      setActiveStep(2);
+    } catch (err) {
+      setError(err.message || 'Failed to transcribe audio');
+      console.error('Transcription error:', err);
+    } finally {
       setIsProcessing(false);
-      setCompletedSteps(prev => [...new Set([...prev, activeStep])]);
-      setActiveStep(prev => Math.min(prev + 1, 4));
-    }, 1200);
+    }
+  };
+
+  const handleRunScoring = async () => {
+    if (!transcriptData) return;
+    
+    setIsProcessing(true);
+    setError(null);
+    
+    try {
+      // Step 2: Score transcript
+      const scoreResult = await scoreTranscript({
+        transcription: transcriptData.transcription || '',
+        speaker_segments: transcriptData.speaker_segments || [],
+      });
+      
+      setScoringData(scoreResult);
+      
+      // Extract engagement curve if available
+      if (scoreResult.engagement_curve) {
+        setEngagementCurve(scoreResult.engagement_curve);
+      }
+      
+      // Generate report
+      try {
+        const reportResult = await generateReport(
+          {
+            transcription: transcriptData.transcription || '',
+            speaker_segments: transcriptData.speaker_segments || [],
+          },
+          scoreResult
+        );
+        setReportData(reportResult);
+      } catch (reportErr) {
+        console.warn('Report generation failed:', reportErr);
+        // Continue even if report generation fails
+      }
+      
+      setCompletedSteps([1, 2]);
+      setActiveStep(3);
+    } catch (err) {
+      setError(err.message || 'Failed to score transcript');
+      console.error('Scoring error:', err);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const nextStep = () => {
+    if (activeStep === 1 && audioFile) {
+      // Already have file, move to transcription
+      setActiveStep(2);
+    } else if (activeStep === 2 && transcriptData) {
+      // Already have transcript, move to scoring
+      setActiveStep(3);
+    } else if (activeStep === 3 && scoringData) {
+      // Already have scoring, move to report
+      setActiveStep(4);
+    } else {
+      // Default behavior
+      setIsProcessing(true);
+      setTimeout(() => {
+        setIsProcessing(false);
+        setCompletedSteps(prev => [...new Set([...prev, activeStep])]);
+        setActiveStep(prev => Math.min(prev + 1, 4));
+      }, 1200);
+    }
   };
 
   return (
@@ -247,30 +355,48 @@ export default function App() {
                         <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.2em]">Master Archive</p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="p-3 bg-white border border-black/20">
-                        <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Bitrate</p>
-                        <p className="text-black font-black text-sm">256kbps</p>
+                    {audioFile && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="p-3 bg-white border border-black/20">
+                          <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">File Size</p>
+                          <p className="text-black font-black text-sm">
+                            {audioFile.size ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB` : 'N/A'}
+                          </p>
+                        </div>
+                        <div className="p-3 bg-white border border-black/20">
+                          <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Format</p>
+                          <p className="text-black font-black text-sm">{audioFile.type || audioFile.name?.split('.').pop()?.toUpperCase() || 'N/A'}</p>
+                        </div>
                       </div>
-                      <div className="p-3 bg-white border border-black/20">
-                        <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Sample</p>
-                        <p className="text-black font-black text-sm">48kHz</p>
-                      </div>
-                    </div>
+                    )}
                   </div>
                   
-                  <div className="space-y-2">
-                    <h4 className="text-black text-[10px] font-black uppercase tracking-[0.15em] flex items-center gap-2 mb-3 pb-2 border-b-2 border-black">
-                      <Activity size={14} className="text-black" strokeWidth={3} /> Pipeline Tasks
-                    </h4>
-                    {['Diarization Active', 'Sentiment Tagging', 'Named Entity Recognition'].map((t,i) => (
-                      <div key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
-                        <Check size={14} className="text-black" strokeWidth={3} /> {t}
+                  {transcriptData && (
+                    <div className="space-y-2">
+                      <h4 className="text-black text-[10px] font-black uppercase tracking-[0.15em] flex items-center gap-2 mb-3 pb-2 border-b-2 border-black">
+                        <Activity size={14} className="text-black" strokeWidth={3} /> Pipeline Status
+                      </h4>
+                      <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
+                        <Check size={14} className="text-black" strokeWidth={3} /> Transcription Complete
                       </div>
-                    ))}
-                  </div>
+                      {transcriptData.speaker_segments && transcriptData.speaker_segments.length > 0 && (
+                        <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
+                          <Check size={14} className="text-black" strokeWidth={3} /> Speaker Diarization ({transcriptData.speaker_segments.length} segments)
+                        </div>
+                      )}
+                      {transcriptData.language_code && (
+                        <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
+                          <Check size={14} className="text-black" strokeWidth={3} /> Language: {transcriptData.language_code.toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  <button onClick={nextStep} className="w-full bg-black text-white py-5 font-black text-xs tracking-[0.2em] uppercase hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3">
+                  <button 
+                    onClick={handleRunScoring}
+                    disabled={!transcriptData || isProcessing}
+                    className="w-full bg-black text-white py-5 font-black text-xs tracking-[0.2em] uppercase hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
                     Run AI Scoring <ArrowRight size={18} strokeWidth={3} />
                   </button>
                 </div>
@@ -279,31 +405,51 @@ export default function App() {
             <div className="col-span-8">
               <Card title="Interactive Transcript" badge="SYNCED" icon={Waves}>
                 <div className="h-[600px] overflow-y-auto pr-4 custom-scrollbar">
-                  {MOCK_TRANSCRIPT.map((line, i) => (
-                    <div key={i} className="mb-8 last:mb-0 group animate-slideUp" style={{ animationDelay: `${i * 80}ms` }}>
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 flex items-center justify-center font-black text-xs border-2 ${
-                            line.speaker === 'Agent' ? 'bg-black text-white border-black' : 'bg-white text-black border-black'
-                          }`}>
-                            {line.speaker[0]}
+                  {transcriptData && transcriptData.speaker_segments && transcriptData.speaker_segments.length > 0 ? (
+                    transcriptData.speaker_segments.map((segment, i) => {
+                      const timeStr = segment.start_time 
+                        ? `${Math.floor(segment.start_time / 60)}:${String(Math.floor(segment.start_time % 60)).padStart(2, '0')}`
+                        : '00:00';
+                      const speaker = segment.speaker || 'Unknown';
+                      
+                      return (
+                        <div key={i} className="mb-8 last:mb-0 group animate-slideUp" style={{ animationDelay: `${i * 80}ms` }}>
+                          <div className="flex items-center justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                              <div className={`w-8 h-8 flex items-center justify-center font-black text-xs border-2 ${
+                                speaker.toLowerCase().includes('agent') ? 'bg-black text-white border-black' : 'bg-white text-black border-black'
+                              }`}>
+                                {speaker[0]?.toUpperCase() || 'U'}
+                              </div>
+                              <div>
+                                <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${
+                                  speaker.toLowerCase().includes('agent') ? 'text-black' : 'text-[#4D4D4D]'
+                                }`}>
+                                  {speaker}
+                                </span>
+                                <span className="text-[#B3B3B3] text-[8px] font-bold uppercase tracking-wider">ID: {segment.speaker_id || 'N/A'}</span>
+                              </div>
+                            </div>
+                            <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{timeStr}]</span>
                           </div>
-                          <div>
-                            <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${
-                              line.speaker === 'Agent' ? 'text-black' : 'text-[#4D4D4D]'
-                            }`}>
-                              {line.speaker}
-                            </span>
-                            <span className="text-[#B3B3B3] text-[8px] font-bold uppercase tracking-wider">ID: {line.speaker === 'Agent' ? 'A-12' : 'C-09'}</span>
-                          </div>
+                          <p className="text-black text-sm leading-[1.7] font-medium pl-11 border-l-2 border-black/10">
+                            {segment.text || segment.transcript || ''}
+                          </p>
                         </div>
-                        <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{line.time}]</span>
-                      </div>
-                      <p className="text-black text-sm leading-[1.7] font-medium pl-11 border-l-2 border-black/10">
-                        {line.text}
+                      );
+                    })
+                  ) : transcriptData && transcriptData.transcription ? (
+                    <div className="p-6">
+                      <p className="text-black text-sm leading-[1.7] font-medium whitespace-pre-wrap">
+                        {transcriptData.transcription}
                       </p>
                     </div>
-                  ))}
+                  ) : (
+                    <div className="flex flex-col items-center justify-center h-full text-[#4D4D4D]">
+                      <p className="text-sm uppercase tracking-wide">No transcript available</p>
+                      <p className="text-xs mt-2">Upload an audio file to begin transcription</p>
+                    </div>
+                  )}
                 </div>
               </Card>
             </div>
@@ -318,10 +464,14 @@ export default function App() {
                 <div className="flex flex-col items-center justify-center py-12">
                   <div className="relative flex items-center justify-center mb-10 border-8 border-black p-16 bg-white">
                     <div className="flex flex-col items-center justify-center">
-                      <span className="text-[140px] font-black text-black tracking-tighter leading-none">76</span>
+                      <span className="text-[140px] font-black text-black tracking-tighter leading-none">
+                        {scoringData ? Math.round(scoringData.percentage || 0) : 76}
+                      </span>
                       <div className="flex items-center gap-2 bg-black px-4 py-2 mt-4">
                         <Activity size={12} className="text-white" strokeWidth={3} />
-                        <span className="text-white font-black text-[8px] uppercase tracking-[0.2em]">Confidence: 98%</span>
+                        <span className="text-white font-black text-[8px] uppercase tracking-[0.2em]">
+                          Score: {scoringData ? `${scoringData.total_score || 0}/${scoringData.total_points || 100}` : 'N/A'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -331,7 +481,9 @@ export default function App() {
                     </div>
                     <div>
                       <p className="font-black text-xs uppercase leading-none mb-1">AUDIT PROTOCOL MET</p>
-                      <p className="text-[9px] font-bold opacity-70 uppercase tracking-wider">High-grade resolution accuracy</p>
+                      <p className="text-[9px] font-bold opacity-70 uppercase tracking-wider">
+                        {scoringData?.rubric_title || 'High-grade resolution accuracy'}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -341,26 +493,36 @@ export default function App() {
               <Card title="Metric Distribution" icon={Activity} className="h-full">
                 <div className="flex flex-col justify-between h-[450px]">
                   <div className="space-y-6">
-                    <p className="text-[#4D4D4D] text-xs leading-[1.8] font-medium bg-[#F8F8F8] p-5 border-l-4 border-black italic">
-                      "Neural analysis indicates a consistent tone-modulation profile with minor lapses in proactive upselling opportunities."
-                    </p>
-                    <div className="space-y-4">
-                      {[
-                        { label: 'Policy Sync', val: '100%' },
-                        { label: 'Emotion Control', val: '88%' },
-                        { label: 'Query Resolution', val: '72%' },
-                      ].map((item, i) => (
-                        <div key={i} className="group cursor-default">
-                          <div className="flex items-center justify-between mb-2">
-                             <span className="text-[9px] font-black uppercase text-black tracking-[0.15em]">{item.label}</span>
-                             <span className="text-xs font-black text-black">{item.val}</span>
-                          </div>
-                          <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
-                             <div className="h-full bg-black transition-all duration-1000" style={{ width: item.val }} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    {scoringData?.metadata?.fatal_error_reason ? (
+                      <p className="text-black text-xs leading-[1.8] font-bold bg-[#F8F8F8] p-5 border-l-4 border-black uppercase tracking-wide">
+                        {scoringData.metadata.fatal_error_reason}
+                      </p>
+                    ) : scoringData?.metadata ? (
+                      <p className="text-[#4D4D4D] text-xs leading-[1.8] font-medium bg-[#F8F8F8] p-5 border-l-4 border-black">
+                        Scoring System: {scoringData.metadata.scoring_system || 'N/A'} | 
+                        Model: {scoringData.metadata.model_used || 'N/A'} | 
+                        Transcript Length: {scoringData.metadata.transcript_length || 0} chars | 
+                        Segments: {scoringData.metadata.num_segments || 0}
+                      </p>
+                    ) : null}
+                    {scoringData && scoringData.criteria_scores && scoringData.criteria_scores.length > 0 ? (
+                      <div className="space-y-4">
+                        {scoringData.criteria_scores.slice(0, 3).map((param, i) => {
+                          const percentage = param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100).toFixed(0) : 0;
+                          return (
+                            <div key={i} className="group cursor-default">
+                              <div className="flex items-center justify-between mb-2">
+                                 <span className="text-[9px] font-black uppercase text-black tracking-[0.15em]">{param.name || param.id}</span>
+                                 <span className="text-xs font-black text-black">{percentage}%</span>
+                              </div>
+                              <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                                 <div className="h-full bg-black transition-all duration-1000" style={{ width: `${percentage}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                   
                   <div className="space-y-3">
@@ -385,9 +547,15 @@ export default function App() {
           <div className="grid grid-cols-3 gap-6">
             <Card title="Engagement Curve" delay={100} badge="AI-GENERATED" icon={Activity}>
               <div className="space-y-6">
-                <p className="text-black font-medium leading-[1.7] text-sm">
-                  The interaction was highly structured. The agent demonstrated superior speed in identifying a system-level migration error.
-                </p>
+                {reportData?.summaries?.overall_summary ? (
+                  <p className="text-black font-medium leading-[1.7] text-sm">
+                    {reportData.summaries.overall_summary}
+                  </p>
+                ) : engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary ? (
+                  <p className="text-black font-medium leading-[1.7] text-sm">
+                    {engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary}
+                  </p>
+                ) : null}
                 <div className="p-6 bg-black border-2 border-black">
                   <div className="flex items-center justify-between mb-5">
                     <span className="text-white/60 text-[8px] font-black uppercase tracking-[0.2em]">Sentiment Trace</span>
@@ -397,70 +565,104 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex items-end gap-1 h-16">
-                    {[30, 45, 60, 50, 85, 95, 80, 70, 90, 100].map((h, i) => (
+                    {(engagementCurve?.sentiment_trace || scoringData?.engagement_curve?.sentiment_trace || [30, 45, 60, 50, 85, 95, 80, 70, 90, 100]).map((h, i) => (
                       <div key={i} className="flex-1 bg-white transition-all hover:opacity-100 opacity-80" style={{ height: `${h}%` }} />
                     ))}
                   </div>
                   <div className="flex justify-between mt-4 text-[7px] font-black text-white/40 uppercase tracking-[0.2em]">
-                    <span>Start</span>
-                    <span>Mid</span>
-                    <span>Close</span>
+                    {(engagementCurve?.time_labels || scoringData?.engagement_curve?.time_labels || ['Start', 'Mid', 'Close']).map((label, i) => (
+                      <span key={i}>{label}</span>
+                    ))}
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-4 border-t-2 border-black/10">
                   <span className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.15em]">Core Sentiment</span>
-                  <span className="bg-black text-white px-4 py-1.5 text-[8px] font-black border border-black uppercase tracking-wider">STABLE / POSITIVE</span>
+                  <span className="bg-black text-white px-4 py-1.5 text-[8px] font-black border border-black uppercase tracking-wider">
+                    {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'STABLE / POSITIVE'}
+                  </span>
                 </div>
               </div>
             </Card>
 
             <Card title="Agent Scorecard" delay={200} badge="AUDIT" icon={User}>
               <div className="space-y-8">
-                <div>
-                  <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                    <Check size={14} strokeWidth={3} /> Core Competencies
-                  </h4>
-                  <ul className="space-y-2">
-                    {['Protocol Adherence', 'Technical Diagnosis', 'Closing Script Compliance'].map((item, i) => (
-                      <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
-                        <div className="w-1.5 h-1.5 bg-black" /> {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                    <X size={14} strokeWidth={3} /> Improvements
-                  </h4>
-                  <ul className="space-y-2">
-                    {['Cross-sell Awareness'].map((item, i) => (
-                      <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-white border-2 border-black/30">
-                        <div className="w-1.5 h-1.5 bg-black" /> {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                {reportData?.summaries?.agent_summary?.well_performed && reportData.summaries.agent_summary.well_performed.length > 0 && (
+                  <div>
+                    <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <Check size={14} strokeWidth={3} /> Core Competencies
+                    </h4>
+                    <ul className="space-y-2">
+                      {reportData.summaries.agent_summary.well_performed.map((item, i) => (
+                        <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
+                          <div className="w-1.5 h-1.5 bg-black" /> {item}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {reportData?.summaries?.agent_summary?.areas_of_improvement && reportData.summaries.agent_summary.areas_of_improvement.length > 0 && (
+                  <div>
+                    <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <X size={14} strokeWidth={3} /> Improvements
+                    </h4>
+                    <ul className="space-y-2">
+                      {reportData.summaries.agent_summary.areas_of_improvement.map((item, i) => (
+                        <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-white border-2 border-black/30">
+                          <div className="w-1.5 h-1.5 bg-black" /> {item}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {(!reportData?.summaries?.agent_summary || 
+                  (!reportData.summaries.agent_summary.well_performed?.length && !reportData.summaries.agent_summary.areas_of_improvement?.length)) && (
+                  <div className="text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
+                    No agent summary available
+                  </div>
+                )}
               </div>
             </Card>
 
             <Card title="Client Outcome" delay={300} badge="RETENTION" icon={Waves}>
               <div className="space-y-6">
-                 <div className="relative p-5 bg-[#F8F8F8] border-l-4 border-black">
-                    <p className="text-black text-xs leading-[1.7] font-medium relative z-10 italic">
-                      "The client expressed satisfaction with the speed of the fix. Frustration from the migration issue was effectively neutralized within 3 minutes of start."
-                    </p>
-                 </div>
-                 <div className="grid grid-cols-2 gap-4">
-                    <div className="p-4 bg-white border-2 border-black/20 text-center">
-                       <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Intent</p>
-                       <p className="text-black font-black text-xs">RESOLVED</p>
-                    </div>
-                    <div className="p-4 bg-white border-2 border-black/20 text-center">
-                       <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Risk</p>
-                       <p className="text-black font-black text-xs">NONE</p>
-                    </div>
-                 </div>
-                 <button className="w-full bg-black text-white py-4 font-black text-[9px] uppercase tracking-[0.2em] hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3">
+                 {reportData?.summaries?.client_summary ? (
+                   <div className="relative p-5 bg-[#F8F8F8] border-l-4 border-black">
+                      <p className="text-black text-xs leading-[1.7] font-medium relative z-10">
+                        {reportData.summaries.client_summary}
+                      </p>
+                   </div>
+                 ) : null}
+                 {scoringData && (
+                   <div className="grid grid-cols-2 gap-4">
+                      <div className="p-4 bg-white border-2 border-black/20 text-center">
+                         <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Score</p>
+                         <p className="text-black font-black text-xs">{scoringData.total_score || 0}/{scoringData.total_points || 100}</p>
+                      </div>
+                      <div className="p-4 bg-white border-2 border-black/20 text-center">
+                         <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Percentage</p>
+                         <p className="text-black font-black text-xs">{Math.round(scoringData.percentage || 0)}%</p>
+                      </div>
+                   </div>
+                 )}
+                 <button 
+                   onClick={() => {
+                     // Export functionality - can be enhanced later
+                     const data = {
+                       transcript: transcriptData,
+                       scoring: scoringData,
+                       report: reportData,
+                       engagement: engagementCurve || scoringData?.engagement_curve
+                     };
+                     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                     const url = URL.createObjectURL(blob);
+                     const a = document.createElement('a');
+                     a.href = url;
+                     a.download = `audit-report-${Date.now()}.json`;
+                     a.click();
+                     URL.revokeObjectURL(url);
+                   }}
+                   className="w-full bg-black text-white py-4 font-black text-[9px] uppercase tracking-[0.2em] hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3"
+                 >
                    <Download size={16} strokeWidth={2.5} /> Export Analysis Pack
                  </button>
               </div>
@@ -482,9 +684,30 @@ export default function App() {
             <p className="text-white/60 mb-16 text-center max-w-2xl text-sm font-bold leading-relaxed uppercase tracking-wide">
               Initialize deep neural transcription and multi-variant compliance analysis for high-fidelity enterprise call logs.
             </p>
-            <button onClick={nextStep} className="bg-white text-black px-16 py-6 font-black text-xs tracking-[0.2em] uppercase hover:bg-black hover:text-white border-4 border-white transition-all flex items-center gap-4">
-               Begin Call Log X992 <ArrowRight size={20} strokeWidth={3} />
-            </button>
+            <div className="flex flex-col items-center gap-4">
+              <label className="bg-white text-black px-16 py-6 font-black text-xs tracking-[0.2em] uppercase hover:bg-black hover:text-white border-4 border-white transition-all flex items-center gap-4 cursor-pointer">
+                <FileAudio size={20} strokeWidth={3} /> Choose Audio File
+                <input
+                  type="file"
+                  accept="audio/*,.wav,.mp3,.m4a"
+                  onChange={(e) => {
+                    const file = e.target.files[0];
+                    if (file) handleFileUpload(file);
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {audioFile && (
+                <p className="text-white/60 text-xs uppercase tracking-wide">
+                  Selected: {audioFile.name}
+                </p>
+              )}
+              {error && (
+                <p className="text-white bg-black border-2 border-white px-4 py-2 text-xs uppercase tracking-wide">
+                  Error: {error}
+                </p>
+              )}
+            </div>
           </div>
         )}
 
@@ -509,59 +732,121 @@ export default function App() {
 
         {modalTab === 'scores' ? (
           <div className="space-y-8 animate-fadeIn">
-            <div className="grid grid-cols-3 gap-6">
-              {[
-                { label: 'System Hash', val: 'AUDIT_0X242', icon: <ShieldCheck size={16} strokeWidth={2.5} /> },
-                { label: 'Codec Info', val: '24-Bit Linear', icon: <FileAudio size={16} strokeWidth={2.5} /> },
-                { label: 'Latency', val: '142ms / Core', icon: <Activity size={16} strokeWidth={2.5} /> }
-              ].map((m, i) => (
-                <div key={i} className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
+            {scoringData?.metadata && (
+              <div className="grid grid-cols-3 gap-6">
+                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
                    <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
-                     {m.icon} {m.label}
+                     <ShieldCheck size={16} strokeWidth={2.5} /> Scoring System
                    </p>
-                   <p className="text-black text-lg font-black tracking-tight">{m.val}</p>
+                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.scoring_system || 'N/A'}</p>
                 </div>
-              ))}
-            </div>
-
-            {SCORING_DATA.globalParams.map((group, i) => (
-              <div key={i} className="space-y-6">
-                <div className="flex items-center gap-3 border-b-2 border-black pb-3">
-                  <div className="w-1 h-6 bg-black" />
-                  <h4 className="font-black text-black uppercase tracking-[0.2em] text-[10px]">{group.name}</h4>
+                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
+                   <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
+                     <FileAudio size={16} strokeWidth={2.5} /> Model
+                   </p>
+                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.model_used || 'N/A'}</p>
                 </div>
-                <div className="grid grid-cols-2 gap-6">
-                  {group.subs.map((sub, j) => (
-                    <div key={j} className="p-6 bg-white border-2 border-black/20 hover:border-black transition-all group">
-                      <div className="flex items-center justify-between mb-4">
-                        <span className="text-black font-black text-sm">{sub.name}</span>
-                        <div className="text-right">
-                           <span className="font-black text-black text-xl leading-none">{sub.score}</span>
-                           <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{sub.max}</span>
-                        </div>
-                      </div>
-                      <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
-                        <div className="bg-black h-full transition-all duration-1000 delay-500" style={{ width: `${(sub.score / sub.max) * 100}%` }} />
-                      </div>
-                    </div>
-                  ))}
+                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
+                   <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
+                     <Activity size={16} strokeWidth={2.5} /> Version
+                   </p>
+                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.version || 'N/A'}</p>
                 </div>
               </div>
-            ))}
+            )}
+
+            {scoringData && scoringData.criteria_scores ? (
+              // Group by category if available, otherwise show all parameters
+              (() => {
+                // Try to group by category
+                const categories = {};
+                scoringData.criteria_scores.forEach(param => {
+                  // Try to extract category from parameter name or use default
+                  const categoryName = param.category || 'Parameters';
+                  if (!categories[categoryName]) {
+                    categories[categoryName] = [];
+                  }
+                  categories[categoryName].push(param);
+                });
+                
+                return Object.entries(categories).map(([categoryName, params], i) => (
+                  <div key={i} className="space-y-6">
+                    <div className="flex items-center gap-3 border-b-2 border-black pb-3">
+                      <div className="w-1 h-6 bg-black" />
+                      <h4 className="font-black text-black uppercase tracking-[0.2em] text-[10px]">{categoryName}</h4>
+                    </div>
+                    <div className="grid grid-cols-2 gap-6">
+                      {params.map((param, j) => (
+                        <div key={j} className="p-6 bg-white border-2 border-black/20 hover:border-black transition-all group">
+                          <div className="flex items-center justify-between mb-4">
+                            <span className="text-black font-black text-sm">{param.name}</span>
+                            <div className="text-right">
+                               <span className="font-black text-black text-xl leading-none">{param.points_awarded || param.score || 0}</span>
+                               <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{param.max_points || 0}</span>
+                            </div>
+                          </div>
+                          <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                            <div 
+                              className="bg-black h-full transition-all duration-1000 delay-500" 
+                              style={{ width: `${param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100) : 0}%` }} 
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ));
+              })()
+            ) : (
+              <div className="text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
+                No scoring data available. Run AI Scoring first.
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-8 animate-fadeIn">
-            {[
-              { title: 'Global Logic', text: 'The agent maintained high situational awareness. Security hurdles were handled without adding friction to the client experience.' },
-              { title: 'Emotional Curve', text: 'Client start state: FRUSTRATED. Midpoint: NEUTRAL. End state: SATISFIED. 100% positive delta observed.' },
-              { title: 'Protocol Integrity', text: 'All mandatory opening and closing scripts were detected with 100% match accuracy to standard operating procedures.' },
-              { title: 'Optimization', text: 'Agent could have mentioned the new automated dashboard alerts to prevent similar future issues.' }
-            ].map((box, i) => (
-              <div key={i} className="p-8 bg-white border-2 border-black/20">
-                <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2"><Activity size={14} strokeWidth={3} /> {box.title}</h4>
-                <p className="text-black font-medium leading-[1.8] text-xs">{box.text}</p>
+            {reportData?.summaries ? (
+              <>
+                {reportData.summaries.overall_summary && (
+                  <div className="p-8 bg-white border-2 border-black/20">
+                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <Activity size={14} strokeWidth={3} /> Overall Summary
+                    </h4>
+                    <p className="text-black font-medium leading-[1.8] text-xs">{reportData.summaries.overall_summary}</p>
+                  </div>
+                )}
+                {reportData.summaries.client_summary && (
+                  <div className="p-8 bg-white border-2 border-black/20">
+                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <Activity size={14} strokeWidth={3} /> Client Summary
+                    </h4>
+                    <p className="text-black font-medium leading-[1.8] text-xs">{reportData.summaries.client_summary}</p>
+                  </div>
+                )}
+                {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment ? (
+                  <div className="p-8 bg-white border-2 border-black/20">
+                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <Activity size={14} strokeWidth={3} /> Sentiment Analysis
+                    </h4>
+                    <p className="text-black font-medium leading-[1.8] text-xs">
+                      Core Sentiment: {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'N/A'}
+                    </p>
+                  </div>
+                ) : null}
+                {scoringData?.fatal_error_reason ? (
+                  <div className="p-8 bg-white border-2 border-black/20">
+                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
+                      <Activity size={14} strokeWidth={3} /> Fatal Error
+                    </h4>
+                    <p className="text-black font-medium leading-[1.8] text-xs">{scoringData.fatal_error_reason}</p>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <div className="col-span-2 text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
+                No report summaries available. Generate report first.
               </div>
-            ))}
+            )}
           </div>
         )}
       </Modal>
