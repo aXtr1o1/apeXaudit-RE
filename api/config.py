@@ -19,6 +19,11 @@ SONIOX_API_BASE_URL = os.getenv("SONIOX_API_BASE_URL", "https://api.soniox.com")
 # "stt-async-v3" is Soniox's current recommended async model family.
 SONIOX_MODEL_ID = os.getenv("SONIOX_MODEL_ID", "stt-async-v3")
 
+# Real-time streaming (WebSocket) Soniox endpoint and model.
+# See: soniox.com/docs/stt/api-reference/websocket-api
+SONIOX_WS_URL = os.getenv("SONIOX_WS_URL", "wss://stt-rt.soniox.com/transcribe-websocket")
+SONIOX_RT_MODEL = os.getenv("SONIOX_RT_MODEL", "stt-rt-v3")
+
 # Azure OpenAI API configuration
 AZURE_KEY = os.getenv("AZURE_KEY")
 AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT", "https://demo-kyc.openai.azure.com/openai/v1")

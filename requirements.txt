@@ -11,7 +11,7 @@ uvicorn==0.30.3
 streamlit==1.37.0
 requests==2.32.3
 python-multipart==0.0.9
-python-pptx
 librosa==0.10.2.post1
 soundfile==0.12.1
 transformers==4.44.2
+websockets>=12.0

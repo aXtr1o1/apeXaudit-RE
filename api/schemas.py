@@ -21,10 +21,3 @@ class TranscriptionResponse(BaseModel):
     language_code: Optional[str] = None
     duration: Optional[float] = None
 
-
-class PptGenerateRequest(BaseModel):
-    """Request model for PPT generation."""
-    template_id: str
-    data: Dict[str, Any]
-    mode: Optional[str] = None
-

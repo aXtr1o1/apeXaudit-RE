@@ -2,8 +2,10 @@
 FastAPI application main file.
 """
 
-import io
+import asyncio
+import json
 import logging
+import uuid
 from pathlib import Path
 from typing import Dict, Any
 
@@ -12,11 +14,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 
-from .schemas import TranscriptionResponse, PptGenerateRequest
+from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
+from .transcription_stream import stream_transcribe_audio
 from .scoring import score_transcript
 from .reporting import generate_report
-from .ppt_generation import generate_pptx_bytes, list_templates
 
 # Configure logging
 logging.basicConfig(
@@ -58,10 +60,132 @@ async def root():
         "version": "1.0.0",
         "endpoints": {
             "transcribe": "/transcribe-audio",
+            "transcribe_stream": "/transcribe-audio-stream",
+            "report_and_score_stream": "/report-and-score-stream",
             "score": "/score-transcript",
             "report": "/generate-report"
         }
     }
+
+
+def _sse_message(event: str, data: Dict[str, Any]) -> str:
+    """Format one SSE message (event + data line)."""
+    payload = json.dumps(data, ensure_ascii=False)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+@app.post("/transcribe-audio-stream")
+async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
+    """
+    Streaming transcription only. Upload audio → transcription starts automatically.
+    Returns SSE: transcript_token (live), transcript_complete (final transcript + segments).
+    """
+    filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
+    logger.info(f"Transcribe stream request for file: {filename}")
+
+    if file is None:
+        raise HTTPException(status_code=400, detail="No file provided")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    tmp_dir = Path(".tmp_audio")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    audio_path = tmp_dir / filename
+    with open(audio_path, "wb") as f:
+        f.write(content)
+
+    async def event_generator():
+        try:
+            async for ev in stream_transcribe_audio(audio_path):
+                event_type = ev.get("event", "transcript_complete")
+                # UI expects transcript_token (not "token") for live updates
+                if event_type == "token":
+                    event_type = "transcript_token"
+                yield _sse_message(event_type, ev)
+        except Exception as e:
+            logger.exception("Transcribe stream error")
+            yield _sse_message("error", {"message": str(e)})
+        finally:
+            try:
+                if audio_path.exists():
+                    audio_path.unlink()
+            except Exception:
+                pass
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/report-and-score-stream")
+async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
+    """
+    Triggered by button: stream REPORT first (text-only), then run AI scoring.
+    Report streams as report_token, then report_complete. After that, scoring runs and score_complete is sent.
+    (Scoring is heavier; report can be generated from transcript-only and should feel instant/streamy.)
+    """
+    logger.info("Report and score stream request")
+
+    transcription = transcript_data.get("transcription", "").strip()
+    if not transcription:
+        raise HTTPException(status_code=400, detail="Transcript is empty")
+
+    async def event_generator():
+        try:
+            from .scoring_v2 import score_transcript_main
+            from .reporting import generate_report_stream
+
+            # 1) Stream report first (transcript-only)
+            report_complete_payload: Dict[str, Any] | None = None
+            for item in generate_report_stream(transcript_data, score_data=None):
+                if "chunk" in item:
+                    yield _sse_message("report_token", item)
+                elif "complete" in item:
+                    report_complete_payload = item["complete"]
+                    yield _sse_message("report_complete", report_complete_payload)
+
+            # 2) Run scoring (blocking) in thread after report
+            score_result = await asyncio.to_thread(
+                score_transcript_main,
+                {
+                    "transcription": transcript_data.get("transcription", ""),
+                    "speaker_segments": transcript_data.get("speaker_segments", []),
+                    "version": "v2",
+                },
+            )
+
+            # Include agent_summary inside a logic trace for better transparency.
+            agent_summary = (
+                (report_complete_payload or {})
+                .get("summaries", {})
+                .get("agent_summary")
+            )
+            score_result["logic_trace"] = {
+                "agent_summary": agent_summary,
+                "engagement_summary": (score_result.get("engagement_curve") or {}).get("engagement_summary"),
+            }
+            yield _sse_message("score_complete", score_result)
+        except Exception as e:
+            logger.exception("Report and score stream error")
+            yield _sse_message("error", {"message": str(e)})
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/transcribe-audio")
@@ -78,8 +202,6 @@ async def transcribe_audio_endpoint(
     logger.info(f"Request method: {request.method}")
     logger.info(f"Request content-type: {request.headers.get('content-type', 'Not set')}")
     
-    # Handle case where filename might be None
-    import uuid
     filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
     logger.info(f"Received transcription request for file: {filename}")
     logger.info(f"File content type: {file.content_type}")
@@ -201,38 +323,6 @@ async def generate_report_endpoint(
             status_code=500,
             detail=f"Error generating report: {str(e)}"
         )
-
-
-@app.get("/ppt-templates")
-async def list_ppt_templates():
-    """List available PPT templates."""
-    try:
-        return {"templates": list_templates()}
-    except Exception as e:
-        logger.error(f"Error listing PPT templates: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/generate-ppt")
-async def generate_ppt_endpoint(request: PptGenerateRequest):
-    """Generate a PPTX file from a template and data payload."""
-    try:
-        pptx_bytes, filename = generate_pptx_bytes(
-            request.template_id,
-            request.data or {},
-            request.mode,
-        )
-        return StreamingResponse(
-            io.BytesIO(pptx_bytes),
-            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
-    except FileNotFoundError as e:
-        logger.error(f"PPT template error: {e}")
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error generating PPT: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

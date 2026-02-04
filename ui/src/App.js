@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Check, 
   X, 
@@ -13,7 +13,8 @@ import {
   Waves,
   AlertCircle,
   FileText,
-  Download
+  Download,
+  Clipboard
 } from 'lucide-react';
 import logoDark from './assets/logo-dark.png';
 import logoLight from './assets/logo-light.png';
@@ -117,31 +118,73 @@ const generateReport = async (transcriptData, scoreData) => {
   return await response.json();
 };
 
-const fetchPptTemplates = async () => {
-  const response = await fetch(`${API_BASE_URL}/ppt-templates`);
-  if (!response.ok) {
-    throw new Error(`Template fetch failed: ${response.statusText}`);
+/** Parse SSE stream and invoke callbacks by event type. */
+const parseSSEStream = async (response, { onEvent }) => {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let currentEvent = null;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith('event: ')) {
+        currentEvent = line.slice(7).trim();
+      } else if (line.startsWith('data: ') && currentEvent) {
+        try {
+          const data = JSON.parse(line.slice(6));
+          onEvent(currentEvent, data);
+        } catch (_) {}
+        currentEvent = null;
+      }
+    }
   }
-  return await response.json();
 };
 
-const generatePpt = async (templateId, data) => {
-  const response = await fetch(`${API_BASE_URL}/generate-ppt`, {
+/** Upload file → stream transcription only (starts automatically on file select). */
+const runTranscribeStream = async (file, { onToken, onTranscriptComplete, onError }) => {
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  const response = await fetch(`${API_BASE_URL}/transcribe-audio-stream`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      template_id: templateId,
-      data,
-    }),
+    body: formData,
   });
-
   if (!response.ok) {
-    throw new Error(`PPT generation failed: ${response.statusText}`);
+    onError?.(response.statusText || 'Transcription failed');
+    return;
   }
+  await parseSSEStream(response, {
+    onEvent: (event, data) => {
+      if (event === 'transcript_token' || event === 'token') onToken?.(data);
+      else if (event === 'transcript_complete') onTranscriptComplete?.(data);
+      else if (event === 'error') onError?.(data?.message || 'Unknown error');
+    },
+  });
+};
 
-  return await response.blob();
+/** Button-triggered: stream report first, then score. */
+const runReportAndScoreStream = async (transcriptData, { onScoreComplete, onReportToken, onReportComplete, onError }) => {
+  const response = await fetch(`${API_BASE_URL}/report-and-score-stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(transcriptData),
+  });
+  if (!response.ok) {
+    onError?.(response.statusText || 'Report and score failed');
+    return;
+  }
+  await parseSSEStream(response, {
+    onEvent: (event, data) => {
+      if (event === 'score_complete') onScoreComplete?.(data);
+      else if (event === 'report_token') onReportToken?.(data);
+      else if (event === 'report_complete') onReportComplete?.(data);
+      else if (event === 'error') onError?.(data?.message || 'Unknown error');
+    },
+  });
 };
 
 // --- SUB-COMPONENTS ---
@@ -253,7 +296,6 @@ export default function App() {
   const [activeStep, setActiveStep] = useState(1);
   const [completedSteps, setCompletedSteps] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState('scores');
   const [isProcessing, setIsProcessing] = useState(false);
   
   // Data state
@@ -268,9 +310,12 @@ export default function App() {
   const [isDark, setIsDark] = useState(true);
   const [reportTab, setReportTab] = useState('engagement');
   const [isHeaderHidden, setIsHeaderHidden] = useState(false);
-  const [pptTemplates, setPptTemplates] = useState([]);
-  const [pptTemplateId, setPptTemplateId] = useState('');
-  const [isPptGenerating, setIsPptGenerating] = useState(false);
+  const [pipelineStatus, setPipelineStatus] = useState('idle'); // idle | transcribing | done | error
+  const [streamingSegments, setStreamingSegments] = useState([]); // [{ speaker, start_time, end_time, text }] while streaming
+  const [streamingPendingSegment, setStreamingPendingSegment] = useState(null); // { speaker, start_time, text } or null
+  const streamingSpeakerMapRef = useRef({}); // raw id -> "Speaker 1" / "Speaker 2" (stable during stream)
+  const [reportScoreStatus, setReportScoreStatus] = useState('idle'); // idle | scoring | reporting | done | error
+  const [reportStreamingText, setReportStreamingText] = useState(''); // report text while streaming
 
   // Hide header when scrolling down, show when scrolling up / at top
   useEffect(() => {
@@ -293,53 +338,189 @@ export default function App() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  useEffect(() => {
-    fetchPptTemplates()
-      .then((data) => {
-        const templates = data?.templates || [];
-        setPptTemplates(templates);
-        if (templates.length > 0) {
-          setPptTemplateId((prev) => prev || templates[0].id);
-        }
-      })
-      .catch((err) => {
-        console.warn('Failed to load PPT templates:', err);
-      });
-  }, []);
-
   const steps = [
     { id: 1, label: 'Choose Audio' },
     { id: 2, label: 'Transcription' },
-    { id: 3, label: 'AI Scoring' },
-    { id: 4, label: 'Report' },
+    { id: 3, label: 'Report' },
+    { id: 4, label: 'AI Scoring' },
   ];
 
+  const maxUnlockedStep = Math.max(...completedSteps, 0) + 1;
+  const canNavigateToStep = (id) => {
+    // Move UI along with streaming; keep Scoring locked until it is actually DONE.
+    if (id === 3) return Boolean(transcriptData) && id <= maxUnlockedStep;
+    if (id === 4) return Boolean(scoringData); // don't enable AI Scoring step until complete
+    return id <= maxUnlockedStep;
+  };
+
+  // Word-boundary spacing when concatenating transcript tokens (matches backend for Tamil/Latin)
+  const hasTamilOrIndic = (str) => {
+    if (!str) return false;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if ((c >= 0x0B80 && c <= 0x0BFF) || (c >= 0x0900 && c <= 0x097F) || (c >= 0x0980 && c <= 0x09FF)) return true;
+    }
+    return false;
+  };
+  const tokenSeparator = (prevText, nextText) => {
+    if (!prevText && !nextText) return '';
+    const isIndic = hasTamilOrIndic((prevText || '') + (nextText || ''));
+    if (isIndic) {
+      if (nextText.startsWith(' ')) return '';
+      const prevRstrip = (prevText || '').replace(/\s+$/, '');
+      if (prevRstrip && /[.,?!:;)]/.test(prevRstrip.slice(-1))) return ' ';
+      if ((prevText || '').endsWith(' ')) return ' ';
+      return '';
+    }
+    if (prevText && !prevText.endsWith(' ')) return ' ';
+    return '';
+  };
+
   const handleStepClick = (id) => {
-    if (id <= Math.max(...completedSteps, 0) + 1) {
+    if (canNavigateToStep(id)) {
       if (id > activeStep) setCompletedSteps(prev => [...new Set([...prev, activeStep])]);
       setActiveStep(id);
     }
   };
 
-  const handleFileUpload = async (file) => {
+  const handleFileSelect = (file) => {
     if (!file) return;
-    
     setAudioFile(file);
-    setIsProcessing(true);
     setError(null);
-    
-    try {
-      // Step 1: Transcribe
-      const transcriptionResult = await transcribeAudio(file);
-      setTranscriptData(transcriptionResult);
-      setCompletedSteps([1]);
-      setActiveStep(2);
-    } catch (err) {
-      setError(err.message || 'Failed to transcribe audio');
-      console.error('Transcription error:', err);
-    } finally {
-      setIsProcessing(false);
-    }
+    setPipelineStatus('transcribing');
+    setStreamingSegments([]);
+    setStreamingPendingSegment(null);
+    streamingSpeakerMapRef.current = {};
+    setTranscriptData(null);
+    setScoringData(null);
+    setReportData(null);
+    setReportStreamingText('');
+    setReportScoreStatus('idle');
+    setCompletedSteps([1]);
+    setActiveStep(2);
+
+    runTranscribeStream(file, {
+      onToken: (data) => {
+        const tokens = data.tokens || [];
+        const msToSec = (ms) => (ms != null ? (Number(ms) >= 1000 ? Number(ms) / 1000 : Number(ms)) : 0);
+        const mapRef = streamingSpeakerMapRef.current;
+        tokens.forEach((t) => {
+          const id = t.speaker != null ? String(t.speaker) : 'UNKNOWN';
+          // Soniox may emit speaker "0" temporarily (unassigned). Do not treat it as a real speaker,
+          // otherwise numbering shifts and you can end up with Speaker 1 + Speaker 3.
+          if (id === '0') return;
+          if (id && !mapRef[id]) {
+            mapRef[id] = `Speaker ${Object.keys(mapRef).length + 1}`;
+          }
+        });
+
+        const finalTokens = tokens.filter((t) => t.is_final && (t.text || '').trim());
+        const pendingTokens = tokens.filter((t) => !t.is_final && (t.text || '').trim());
+
+        setStreamingSegments((prev) => {
+          if (finalTokens.length === 0) return prev;
+          const next = prev.map((s) => ({ ...s, text: s.text || '' }));
+          finalTokens.forEach((t) => {
+            const raw = (t.text || '').replace(/<end>/g, '');
+            if (!raw.trim()) return;
+            const speakerIdRaw = t.speaker != null ? String(t.speaker) : 'UNKNOWN';
+            const speakerId = speakerIdRaw === '0' ? 'UNKNOWN' : speakerIdRaw;
+            const last = next[next.length - 1];
+            const speaker = speakerId === 'UNKNOWN'
+              ? (last?.speaker || 'UNKNOWN')
+              : (mapRef[speakerId] || speakerId);
+            const startTime = msToSec(t.start_ms ?? t.start_time);
+            const endTime = msToSec(t.end_ms ?? t.end_time);
+            if (last && last.speaker === speaker) {
+              const sep = tokenSeparator(last.text || '', raw);
+              next[next.length - 1] = {
+                ...last,
+                text: (last.text || '') + sep + raw,
+                end_time: endTime || last.end_time,
+              };
+            } else {
+              next.push({ speaker, start_time: startTime, end_time: endTime || startTime, text: raw });
+            }
+          });
+          return next;
+        });
+
+        if (pendingTokens.length === 0) {
+          setStreamingPendingSegment(null);
+        } else {
+          const t0 = pendingTokens[0];
+          const speakerIdRaw = t0.speaker != null ? String(t0.speaker) : 'UNKNOWN';
+          const speakerId = speakerIdRaw === '0' ? 'UNKNOWN' : speakerIdRaw;
+          const pendingParts = pendingTokens.map((t) => (t.text || '').replace(/<end>/g, '')).filter((p) => p.trim());
+          const pendingText = pendingParts.length === 0 ? '' : pendingParts.reduce((acc, p, i) => acc + (i === 0 ? '' : tokenSeparator(acc, p)) + p, '');
+          setStreamingPendingSegment({
+            speaker: speakerId === 'UNKNOWN' ? 'UNKNOWN' : (mapRef[speakerId] || speakerId),
+            start_time: msToSec(t0.start_ms ?? t0.start_time),
+            text: pendingText,
+          });
+        }
+      },
+      onTranscriptComplete: (data) => {
+        setTranscriptData({
+          transcription: data.transcription || '',
+          speaker_segments: data.speaker_segments || [],
+          duration: data.duration,
+          speaker_count: data.speaker_count,
+          metadata: data.metadata,
+        });
+        setStreamingSegments([]);
+        setStreamingPendingSegment(null);
+        setPipelineStatus('done');
+      },
+      onError: (message) => {
+        setError(message || 'Transcription failed');
+        setPipelineStatus('error');
+      },
+    });
+  };
+
+  const handleReportAndScore = async () => {
+    if (!transcriptData) return;
+    setError(null);
+    // Report streams first, scoring runs after.
+    setReportScoreStatus('reporting');
+    setReportStreamingText('');
+    setScoringData(null);
+    setReportData(null);
+    setCompletedSteps([1, 2]);
+    setActiveStep(3);
+
+    await runReportAndScoreStream(
+      {
+        transcription: transcriptData.transcription || '',
+        speaker_segments: transcriptData.speaker_segments || [],
+      },
+      {
+        onScoreComplete: (data) => {
+          setScoringData(data);
+          if (data?.engagement_curve) setEngagementCurve(data.engagement_curve);
+          setReportScoreStatus('done');
+          setCompletedSteps([1, 2, 3, 4]);
+          setActiveStep(4);
+        },
+        onReportToken: (data) => {
+          if (data.chunk) setReportStreamingText((prev) => prev + data.chunk);
+        },
+        onReportComplete: (data) => {
+          setReportData(data);
+          setReportStreamingText('');
+          // After report completes, scoring will arrive as score_complete.
+          setReportScoreStatus('scoring');
+          setCompletedSteps([1, 2, 3]);
+          // Keep user on Report while scoring runs; Scoring step unlocks only when complete.
+          setActiveStep(3);
+        },
+        onError: (message) => {
+          setError(message || 'Report and score failed');
+          setReportScoreStatus('error');
+        },
+      }
+    );
   };
 
   const handleRunScoring = async () => {
@@ -392,10 +573,10 @@ export default function App() {
       // Already have file, move to transcription
       setActiveStep(2);
     } else if (activeStep === 2 && transcriptData) {
-      // Already have transcript, move to scoring
+      // Already have transcript, move to report
       setActiveStep(3);
-    } else if (activeStep === 3 && scoringData) {
-      // Already have scoring, move to report
+    } else if (activeStep === 3 && (reportData || reportStreamingText)) {
+      // Already have report, move to scoring
       setActiveStep(4);
     } else {
       // Default behavior
@@ -460,7 +641,7 @@ export default function App() {
                 step={step}
                 active={activeStep === step.id}
                 completed={completedSteps.includes(step.id)}
-                disabled={step.id > Math.max(...completedSteps, 0) + 1}
+                disabled={!canNavigateToStep(step.id)}
                 isDark={isDark}
                 onClick={() => handleStepClick(step.id)}
               />
@@ -468,53 +649,56 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-6">
-            <div className="text-right hidden 2xl:block">
+            <div className="text-right">
               <p
                 className={
                   `text-[8px] font-black uppercase tracking-[0.2em] mb-2 ` +
                   (isDark ? 'text-white/40' : 'text-black/40')
                 }
               >
-                Session Time
+                Session State
               </p>
-              <div className="flex items-center gap-1">
-                <Clock size={14} className={isDark ? 'text-white' : 'text-black'} />
-                <span className={isDark ? 'text-white font-black text-sm' : 'text-black font-black text-sm'}>
-                  3:00
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    'px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.2em] border-2 ' +
+                    (isDark ? 'border-white text-white' : 'border-black text-black')
+                  }
+                >
+                  {pipelineStatus === 'transcribing'
+                    ? 'Transcribing'
+                    : reportScoreStatus === 'reporting'
+                    ? 'Generating Report'
+                    : reportScoreStatus === 'scoring'
+                    ? 'AI Scoring'
+                    : reportScoreStatus === 'done'
+                    ? 'Completed'
+                    : pipelineStatus === 'error' || reportScoreStatus === 'error'
+                    ? 'Error'
+                    : 'Idle'}
                 </span>
               </div>
             </div>
             <div className={isDark ? 'h-12 w-[2px] bg-white/20 hidden 2xl:block' : 'h-12 w-[2px] bg-black/20 hidden 2xl:block'} />
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setIsDark(prev => !prev)}
-                className={
-                  'hidden md:inline-flex items-center px-3 py-1.5 border-2 text-[9px] font-black uppercase tracking-[0.2em] transition-all ' +
-                  (isDark
-                    ? 'border-white text-white hover:bg-white hover:text-black'
-                    : 'border-black text-black hover:bg-black hover:text-white')
-                }
-              >
-                {isDark ? 'Light Mode' : 'Dark Mode'}
-              </button>
-              <div className={isDark ? 'h-8 w-[1px] bg-white/30 hidden md:block' : 'h-8 w-[1px] bg-black/20 hidden md:block'} />
-              <div
-                className={
-                  'w-12 h-12 flex items-center justify-center border-2 ' +
-                  (isDark ? 'bg-white/10 border-white/20' : 'bg-black/5 border-black/20')
-                }
-              >
-                <User size={20} className={isDark ? 'text-white' : 'text-black'} strokeWidth={2.5} />
-              </div>
-            </div>
+            <button
+              onClick={() => setIsDark(prev => !prev)}
+              className={
+                'hidden md:inline-flex items-center px-3 py-1.5 border-2 text-[9px] font-black uppercase tracking-[0.2em] transition-all ' +
+                (isDark
+                  ? 'border-white text-white hover:bg-white hover:text-black'
+                  : 'border-black text-black hover:bg-black hover:text-white')
+              }
+            >
+              {isDark ? 'Light Mode' : 'Dark Mode'}
+            </button>
           </div>
         </div>
       </header>
 
       <main className="max-w-[1600px] mx-auto p-8 relative">
         
-        {/* PROCESSING OVERLAY */}
-        {isProcessing && (
+        {/* PROCESSING OVERLAY - only for legacy Run AI Scoring, not for pipeline stream */}
+        {isProcessing && pipelineStatus === 'idle' && (
           <div className="absolute inset-0 z-30 bg-black/90 flex items-center justify-center animate-fadeIn">
             <div className="flex flex-col items-center border-4 border-white p-12 bg-black">
               <div className="w-16 h-16 border-4 border-white/20 border-t-white animate-spin mb-6" />
@@ -530,7 +714,7 @@ export default function App() {
         {activeStep === 2 && (
           <div className="grid grid-cols-12 gap-8">
             <div className="col-span-4 space-y-6">
-              <Card title="Source Assets" badge="LIVE" icon={HardDrive}>
+              <Card title="Source Assets" icon={HardDrive}>
                 <div className="space-y-6">
                   <div className="group p-6 bg-[#F8F8F8] border-2 border-black transition-all hover:bg-white">
                     <div className="flex items-center gap-4 mb-5 pb-5 border-b-2 border-black/10">
@@ -543,22 +727,45 @@ export default function App() {
                       </div>
                     </div>
                     {audioFile && (
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="p-3 bg-white border border-black/20">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="p-3 bg-white border border-black/20">
                           <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">File Size</p>
                           <p className="text-black font-black text-sm">
                             {audioFile.size ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB` : 'N/A'}
                           </p>
-                      </div>
-                      <div className="p-3 bg-white border border-black/20">
+                        </div>
+                        <div className="p-3 bg-white border border-black/20">
                           <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Format</p>
-                          <p className="text-black font-black text-sm">{audioFile.type || audioFile.name?.split('.').pop()?.toUpperCase() || 'N/A'}</p>
+                          <p className="text-black font-black text-sm">
+                            {audioFile.type || audioFile.name?.split('.').pop()?.toUpperCase() || 'N/A'}
+                          </p>
+                        </div>
+                        <div className="p-3 bg-white border border-black/20 col-span-2">
+                          <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Audio Length</p>
+                          <p className="text-black font-black text-sm">
+                            {typeof transcriptData?.duration === 'number'
+                              ? `${Math.floor(transcriptData.duration / 60)}:${String(Math.floor(transcriptData.duration % 60)).padStart(2, '0')}`
+                              : 'N/A'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
                     )}
                   </div>
                   
-                  {transcriptData && (
+                    {pipelineStatus === 'transcribing' && (
+                      <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20 animate-pulse">
+                        <div className="w-3 h-3 rounded-full bg-black animate-pulse" />
+                        Transcribing…
+                      </div>
+                    )}
+                    {(reportScoreStatus === 'scoring' || reportScoreStatus === 'reporting') && (
+                      <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20 animate-pulse">
+                        <div className="w-3 h-3 rounded-full bg-black animate-pulse" />
+                        {reportScoreStatus === 'scoring' && 'AI Scoring…'}
+                        {reportScoreStatus === 'reporting' && 'Generating report…'}
+                      </div>
+                    )}
+                    {transcriptData && (
                   <div className="space-y-2">
                     <h4 className="text-black text-[10px] font-black uppercase tracking-[0.15em] flex items-center gap-2 mb-3 pb-2 border-b-2 border-black">
                         <Activity size={14} className="text-black" strokeWidth={3} /> Pipeline Status
@@ -580,61 +787,139 @@ export default function App() {
                   )}
 
                   <button 
-                    onClick={handleRunScoring}
-                    disabled={!transcriptData || isProcessing}
+                    onClick={handleReportAndScore}
+                    disabled={!transcriptData || reportScoreStatus === 'scoring' || reportScoreStatus === 'reporting'}
                     className="w-full bg-black text-white py-5 font-black text-xs tracking-[0.2em] uppercase hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Run AI Scoring <ArrowRight size={18} strokeWidth={3} />
+                    Generate Report & Score <ArrowRight size={18} strokeWidth={3} />
                   </button>
                 </div>
               </Card>
             </div>
             <div className="col-span-8">
-              <Card title="Interactive Transcript" badge="SYNCED" icon={Waves}>
+              <Card title="Interactive Transcript" badge={streamingSegments.length > 0 || streamingPendingSegment ? 'LIVE' : 'SYNCED'} icon={Waves}>
                 <div className="h-[500px] overflow-y-auto pr-4 custom-scrollbar">
-                  {transcriptData && transcriptData.speaker_segments && transcriptData.speaker_segments.length > 0 ? (
-                    transcriptData.speaker_segments.map((segment, i) => {
-                      const timeStr = segment.start_time 
-                        ? `${Math.floor(segment.start_time / 60)}:${String(Math.floor(segment.start_time % 60)).padStart(2, '0')}`
-                        : '00:00';
-                      const speaker = segment.speaker || 'Unknown';
-                      
-                      return (
-                    <div key={i} className="mb-8 last:mb-0 group animate-slideUp" style={{ animationDelay: `${i * 80}ms` }}>
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 flex items-center justify-center font-black text-xs border-2 ${
-                                speaker.toLowerCase().includes('agent') ? 'bg-black text-white border-black' : 'bg-white text-black border-black'
-                          }`}>
-                                {speaker[0]?.toUpperCase() || 'U'}
-                          </div>
-                          <div>
-                            <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${
-                                  speaker.toLowerCase().includes('agent') ? 'text-black' : 'text-[#4D4D4D]'
-                            }`}>
-                                  {speaker}
+                  {(streamingSegments.length > 0 || streamingPendingSegment) ? (
+                    <div className="space-y-8">
+                      {(() => {
+                        const speakerMap = {};
+                        let speakerCounter = 1;
+                        const getDisplaySpeaker = (raw) => {
+                          const key = raw || 'Speaker';
+                          if (!speakerMap[key]) {
+                            speakerMap[key] = `Speaker ${speakerCounter++}`;
+                          }
+                          return speakerMap[key];
+                        };
+                        return streamingSegments.map((segment, i) => {
+                          const displaySpeaker = getDisplaySpeaker(segment.speaker);
+                          const isAgent = displaySpeaker === 'Speaker 1';
+                          return (
+                            <div key={i} className="group">
+                              <div className="flex items-center justify-between mb-3">
+                                <div className="flex items-center gap-3">
+                                  <div className={`w-8 h-8 flex shrink-0 items-center justify-center font-black text-xs border-2 ${isAgent ? 'bg-black text-white border-black' : 'bg-white text-black border-black'}`}>
+                                S
+                                  </div>
+                                  <div>
+                                    <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${isAgent ? 'text-black' : 'text-[#4D4D4D]'}`}>
+                                      {displaySpeaker}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">
+                                  [{Math.floor(Number(segment.start_time || 0) / 60)}:{String(Math.floor(Number(segment.start_time || 0) % 60)).padStart(2, '0')}]
+                                </span>
+                              </div>
+                              <p className="text-black text-xs leading-[1.6] font-medium pl-11 border-l-2 border-black/10">
+                                {parseMarkdownBold(segment.text || '')}
+                              </p>
+                            </div>
+                          );
+                        });
+                      })()}
+                      {streamingPendingSegment && (
+                        <div className="group">
+                          <div className="flex items-center justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                              <div className={`w-8 h-8 flex shrink-0 items-center justify-center font-black text-xs border-2 ${streamingPendingSegment.speaker === 'Speaker 1' ? 'bg-black text-white border-black' : 'bg-white text-black border-black'}`}>
+                                S
+                              </div>
+                              <div>
+                                <span className="block text-[9px] font-black uppercase tracking-[0.15em] text-[#4D4D4D]">{streamingPendingSegment.speaker}</span>
+                              </div>
+                            </div>
+                            <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">
+                              [{Math.floor(Number(streamingPendingSegment.start_time || 0) / 60)}:{String(Math.floor(Number(streamingPendingSegment.start_time || 0) % 60)).padStart(2, '0')}]
                             </span>
-                                <span className="text-[#B3B3B3] text-[8px] font-bold uppercase tracking-wider">ID: {segment.speaker_id || 'N/A'}</span>
                           </div>
-                        </div>
-                            <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{timeStr}]</span>
-                      </div>
-                      <p className="text-black text-xs leading-[1.6] font-medium pl-11 border-l-2 border-black/10">
-                            {segment.text || segment.transcript || ''}
+                          <p className="text-black text-xs leading-[1.6] font-medium pl-11 border-l-2 border-black/10">
+                            {parseMarkdownBold(streamingPendingSegment.text)}
+                            <span className="inline-block w-2 h-4 bg-black animate-pulse ml-0.5 align-middle" />
                           </p>
                         </div>
+                      )}
+                    </div>
+                  ) : transcriptData && (transcriptData.speaker_segments?.length > 0 || transcriptData.transcription) ? (
+                    (() => {
+                      const rawSegments = transcriptData.speaker_segments?.length > 0
+                        ? transcriptData.speaker_segments
+                        : [{ speaker: 'Speaker 1', start_time: 0, end_time: 0, text: transcriptData.transcription || '' }];
+                      const speakerMap = {};
+                      let speakerCounter = 1;
+                      const getDisplaySpeaker = (raw) => {
+                        const key = raw || 'Speaker';
+                        if (!speakerMap[key]) {
+                          speakerMap[key] = `Speaker ${speakerCounter++}`;
+                        }
+                        return speakerMap[key];
+                      };
+                      const segments = rawSegments.map((seg) => ({
+                        ...seg,
+                        speaker: getDisplaySpeaker(seg.speaker),
+                      }));
+                      return (
+                        <div className="space-y-8">
+                          {segments.map((segment, i) => {
+                            const startSec = segment.start_time != null ? Number(segment.start_time) : 0;
+                            const timeStr = `${Math.floor(startSec / 60)}:${String(Math.floor(startSec % 60)).padStart(2, '0')}`;
+                            const speaker = segment.speaker || 'Speaker 1';
+                            const segmentText = (segment.text || segment.transcript || '').replace(/<end>/g, '').trim();
+                            const isAgent = speaker.toLowerCase().includes('agent') || speaker === 'Speaker 1';
+                            return (
+                              <div key={i} className="group">
+                                <div className="flex items-center justify-between mb-3">
+                                  <div className="flex items-center gap-3">
+                                    <div className={`w-8 h-8 flex shrink-0 items-center justify-center font-black text-xs border-2 ${isAgent ? 'bg-black text-white border-black' : 'bg-white text-black border-black'}`}>
+                                      S
+                                    </div>
+                                    <div>
+                                      <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${isAgent ? 'text-black' : 'text-[#4D4D4D]'}`}>
+                                        {speaker}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{timeStr}]</span>
+                                </div>
+                                <p className="text-black text-xs leading-[1.6] font-medium pl-11 border-l-2 border-black/10">
+                                  {parseMarkdownBold(segmentText)}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
                       );
-                    })
-                  ) : transcriptData && transcriptData.transcription ? (
-                    <div className="p-6">
-                      <p className="text-black text-xs leading-[1.6] font-medium whitespace-pre-wrap">
-                        {transcriptData.transcription}
-                      </p>
+                    })()
+                  ) : pipelineStatus === 'transcribing' && streamingSegments.length === 0 && !streamingPendingSegment ? (
+                    <div className="flex flex-col items-center justify-center h-full text-[#4D4D4D]">
+                      <div className="w-8 h-8 border-2 border-black/20 border-t-black rounded-full animate-spin mb-4" />
+                      <p className="text-sm uppercase tracking-wide">Transcribing in real time…</p>
+                      <p className="text-xs mt-2">Then click Generate Report & Score</p>
                     </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center h-full text-[#4D4D4D]">
                       <p className="text-sm uppercase tracking-wide">No transcript available</p>
-                      <p className="text-xs mt-2">Upload an audio file to begin transcription</p>
+                      <p className="text-xs mt-2">Choose an audio file to start transcription</p>
                     </div>
                   )}
                 </div>
@@ -644,7 +929,7 @@ export default function App() {
         )}
 
         {/* SECTION 2: SCORING */}
-        {activeStep === 3 && (
+        {activeStep === 4 && (
           <div className="grid grid-cols-12 gap-8">
             <div className="col-span-7">
               <Card title="Compliance Index" badge="v4.2" icon={ShieldCheck}>
@@ -680,14 +965,6 @@ export default function App() {
               <Card title="Metric Distribution" icon={Activity} className="h-full">
                 <div className="flex flex-col justify-between h-[400px]">
                   <div className="space-y-6">
-                    {scoringData?.metadata ? (
-                      <p className="text-[#4D4D4D] text-xs leading-[1.8] font-medium bg-[#F8F8F8] p-5 border-l-4 border-black">
-                        Scoring System: {scoringData.metadata.scoring_system || 'N/A'} | 
-                        Model: {scoringData.metadata.model_used || 'N/A'} | 
-                        Transcript Length: {scoringData.metadata.transcript_length || 0} chars | 
-                        Segments: {scoringData.metadata.num_segments || 0}
-                      </p>
-                    ) : null}
                     {scoringData && scoringData.category_scores ? (
                     <div className="space-y-4">
                         {Object.values(scoringData.category_scores).map((category, i) => {
@@ -732,9 +1009,140 @@ export default function App() {
                     >
                       <BarChart3 size={18} strokeWidth={2.5} /> Inspect Metrics
                     </button>
-                    <button onClick={nextStep} className="w-full bg-black text-white py-5 font-black text-[10px] tracking-[0.2em] uppercase hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3">
-                      Finalize Report <FileText size={18} strokeWidth={2.5} />
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => {
+                          if (!transcriptData || !scoringData || !reportData) return;
+                          const pack = {
+                            transcript: transcriptData,
+                            scoring: scoringData,
+                            report: reportData,
+                            engagement: engagementCurve || scoringData?.engagement_curve,
+                          };
+                          const detailedScoringHtml = (() => {
+                            if (!scoringData) return '<p>No scoring data available.</p>';
+                            if (scoringData.category_scores) {
+                              return Object.values(scoringData.category_scores)
+                                .map((cat) => {
+                                  const params = (cat.parameters || [])
+                                    .map(
+                                      (p) =>
+                                        `<li><strong>${p.name}</strong>: ${p.points_awarded || p.score || 0}/${
+                                          p.max_points || 0
+                                        }</li>`
+                                    )
+                                    .join('');
+                                  return `
+                                    <h3>${cat.name} (${cat.score || 0}/${cat.max_points || 0})</h3>
+                                    ${params ? `<ul>${params}</ul>` : ''}
+                                  `;
+                                })
+                                .join('');
+                            }
+                            if (Array.isArray(scoringData.criteria_scores) && scoringData.criteria_scores.length > 0) {
+                              const items = scoringData.criteria_scores
+                                .map(
+                                  (p) =>
+                                    `<li><strong>${p.name || p.id}</strong>: ${p.points_awarded || p.score || 0}/${
+                                      p.max_points || 0
+                                    }</li>`
+                                )
+                                .join('');
+                              return `<ul>${items}</ul>`;
+                            }
+                            return '<p>No detailed scoring breakdown available.</p>';
+                          })();
+                          const win = window.open('', '_blank');
+                          if (!win) return;
+                          win.document.write(`
+                            <html>
+                              <head>
+                                <title>Audit Report</title>
+                                <style>
+                                  body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 24px; line-height: 1.6; }
+                                  h1, h2, h3 { margin: 0 0 8px; }
+                                  .section { margin-bottom: 24px; }
+                                </style>
+                              </head>
+                              <body>
+                                <h1>Audit Report</h1>
+                                <div class="section">
+                                  <h2>Overall Summary</h2>
+                                  <p>${(reportData.summaries?.overall_summary || '').replace(/\n/g, '<br/>')}</p>
+                                </div>
+                                <div class="section">
+                                  <h2>Agent Summary (Logic Trace)</h2>
+                                  ${reportData.summaries?.agent_summary?.overview ? `<p>${(reportData.summaries.agent_summary.overview || '').replace(/\n/g, '<br/>')}</p>` : ''}
+                                  <h3>Well Performed</h3>
+                                  <ul>
+                                    ${(reportData.summaries?.agent_summary?.well_performed || [])
+                                      .map((item) => `<li>${item}</li>`)
+                                      .join('')}
+                                  </ul>
+                                  <h3>Areas of Improvement</h3>
+                                  <ul>
+                                    ${(reportData.summaries?.agent_summary?.areas_of_improvement || [])
+                                      .map((item) => `<li>${item}</li>`)
+                                      .join('')}
+                                  </ul>
+                                </div>
+                                <div class="section">
+                                  <h2>Client Summary</h2>
+                                  <p>${(reportData.summaries?.client_summary || '').replace(/\n/g, '<br/>')}</p>
+                                </div>
+                                <div class="section">
+                                  <h2>Scoring Snapshot</h2>
+                                  <p><strong>Total:</strong> ${scoringData.total_score || 0}/${scoringData.total_points || 100} (${Math.round(scoringData.percentage || 0)}%)</p>
+                                </div>
+                                <div class="section">
+                                  <h2>Sentiment Analysis</h2>
+                                  <p><strong>Core Sentiment:</strong> ${
+                                    (engagementCurve || scoringData.engagement_curve || {}).core_sentiment || 'N/A'
+                                  }</p>
+                                  ${
+                                    (engagementCurve || scoringData.engagement_curve || {}).engagement_summary
+                                      ? `<p>${((engagementCurve || scoringData.engagement_curve).engagement_summary || '').replace(/\n/g, '<br/>')}</p>`
+                                      : ''
+                                  }
+                                </div>
+                                <div class="section">
+                                  <h2>Detailed Scoring</h2>
+                                  ${detailedScoringHtml}
+                                </div>
+                              </body>
+                            </html>
+                          `);
+                          win.document.close();
+                          win.focus();
+                          win.print();
+                        }}
+                        className="flex-1 bg-black text-white py-5 font-black text-[10px] tracking-[0.2em] uppercase hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={!transcriptData || !scoringData || !reportData}
+                      >
+                        Download Report (PDF) <FileText size={18} strokeWidth={2.5} />
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (!transcriptData || !scoringData || !reportData) return;
+                          const pack = {
+                            transcript: transcriptData,
+                            scoring: scoringData,
+                            report: reportData,
+                            engagement: engagementCurve || scoringData?.engagement_curve,
+                          };
+                          try {
+                            await navigator.clipboard.writeText(JSON.stringify(pack, null, 2));
+                          } catch (err) {
+                            console.error('Failed to copy JSON:', err);
+                          }
+                        }}
+                        className="w-12 h-12 flex items-center justify-center border-2 border-black bg-white text-black hover:bg-black hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={!transcriptData || !scoringData || !reportData}
+                        title="Copy full scoring + analysis + report as JSON"
+                      >
+                        <Clipboard size={18} strokeWidth={2.5} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </Card>
@@ -743,7 +1151,7 @@ export default function App() {
         )}
 
         {/* SECTION 3: REPORT */}
-        {activeStep === 4 && (
+        {activeStep === 3 && (
           <div className="grid grid-cols-12 gap-8">
             {/* Left: Tabs */}
             <div className="col-span-3">
@@ -783,14 +1191,28 @@ export default function App() {
               {reportTab === 'engagement' && (
                 <Card title="Engagement Curve" delay={100} badge="AI-GENERATED" icon={Activity}>
                   <div className="space-y-6">
-                    {reportData?.summaries?.overall_summary ? (
-                      <p className="text-black font-medium leading-[1.6] text-xs">
-                        {reportData.summaries.overall_summary}
-                      </p>
+                    {reportStreamingText ? (
+                      <div className="p-4 bg-[#F8F8F8] border-2 border-black/20">
+                        <p className="text-[9px] font-black uppercase tracking-wider text-[#4D4D4D] mb-2">Report streaming…</p>
+                        <p className="text-black text-xs leading-[1.6] font-medium whitespace-pre-wrap font-mono">
+                          {reportStreamingText}
+                          <span className="inline-block w-2 h-4 bg-black animate-pulse ml-0.5 align-middle" />
+                        </p>
+                      </div>
+                    ) : reportData?.summaries?.overall_summary ? (
+                      <div>
+                        <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Overall Summary</h4>
+                        <p className="text-black font-medium leading-[1.6] text-xs">
+                          {reportData.summaries.overall_summary}
+                        </p>
+                      </div>
                     ) : engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary ? (
-                      <p className="text-black font-medium leading-[1.6] text-xs">
-                        {engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary}
-                      </p>
+                      <div>
+                        <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Overall Summary</h4>
+                        <p className="text-black font-medium leading-[1.6] text-xs">
+                          {engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary}
+                        </p>
+                      </div>
                     ) : null}
                     <div className="p-6 bg-black border-2 border-black">
                       <div className="flex items-center justify-between mb-4">
@@ -840,6 +1262,16 @@ export default function App() {
               {reportTab === 'agent' && (
                 <Card title="Agent Scorecard" delay={100} badge="AUDIT" icon={User}>
                   <div className="space-y-6">
+                    {reportData?.summaries?.agent_summary?.overview && (
+                      <div className="p-4 bg-white border-2 border-black/20">
+                        <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2 flex items-center gap-2 border-b-2 border-black pb-2">
+                          <Activity size={14} strokeWidth={3} /> Agent Overview
+                        </h4>
+                        <p className="text-black text-xs leading-[1.6]">
+                          {reportData.summaries.agent_summary.overview}
+                        </p>
+                      </div>
+                    )}
                     {reportData?.summaries?.agent_summary?.well_performed &&
                       reportData.summaries.agent_summary.well_performed.length > 0 && (
                         <div>
@@ -919,55 +1351,6 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-3">
-                        <select
-                          value={pptTemplateId}
-                          onChange={(e) => setPptTemplateId(e.target.value)}
-                          className="flex-1 border-2 border-black px-3 py-2 text-[9px] font-black uppercase tracking-[0.2em] bg-white"
-                        >
-                          {pptTemplates.length === 0 && (
-                            <option value="">No templates found</option>
-                          )}
-                          {pptTemplates.map((template) => (
-                            <option key={template.id} value={template.id}>
-                              {template.name || template.id}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          onClick={async () => {
-                            if (!pptTemplateId) return;
-                            setIsPptGenerating(true);
-                            setError(null);
-                            try {
-                              const data = {
-                                transcript: transcriptData,
-                                scoring: scoringData,
-                                report: reportData,
-                                engagement: engagementCurve || scoringData?.engagement_curve,
-                              };
-                              const blob = await generatePpt(pptTemplateId, data);
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = `audit-report-${pptTemplateId}-${Date.now()}.pptx`;
-                              a.click();
-                              URL.revokeObjectURL(url);
-                            } catch (err) {
-                              setError(err.message || 'Failed to generate PPT');
-                              console.error('PPT generation error:', err);
-                            } finally {
-                              setIsPptGenerating(false);
-                            }
-                          }}
-                          disabled={!pptTemplateId || isPptGenerating}
-                          className="border-2 border-black px-4 py-2 text-[9px] font-black uppercase tracking-[0.2em] bg-black text-white hover:bg-white hover:text-black transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {isPptGenerating ? 'Generating...' : 'Download PPTX'}
-                        </button>
-                      </div>
-                    </div>
                     <button
                       onClick={() => {
                         const data = {
@@ -1033,8 +1416,8 @@ export default function App() {
                   type="file"
                   accept="audio/*,.wav,.mp3,.m4a"
                   onChange={(e) => {
-                    const file = e.target.files[0];
-                    if (file) handleFileUpload(file);
+                    const f = e.target.files[0];
+                    if (f) handleFileSelect(f);
                   }}
                   className="hidden"
                 />
@@ -1046,7 +1429,7 @@ export default function App() {
                     (isDark ? 'text-white/60' : 'text-black/60')
                   }
                 >
-                  Selected: {audioFile.name}
+                  Selected: {audioFile.name} — transcription started automatically
                 </p>
               )}
               {error && (
@@ -1070,26 +1453,17 @@ export default function App() {
       {/* MODAL: TECHNICAL FINDINGS */}
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)}>
         <div className="flex gap-8 mb-8 border-b-2 border-black">
-          {[
-            { id: 'scores', label: 'Neural Markers', icon: <BarChart3 size={16} strokeWidth={2.5} /> },
-            { id: 'summaries', label: 'Logic Trace', icon: <Waves size={16} strokeWidth={2.5} /> }
-          ].map((tab) => (
-            <button 
-              key={tab.id}
-              onClick={() => setModalTab(tab.id)}
-              className={`pb-4 font-black text-[10px] tracking-[0.2em] uppercase transition-all flex items-center gap-2 ${modalTab === tab.id ? 'text-black border-b-4 border-black' : 'text-[#B3B3B3] hover:text-[#4D4D4D]'}`}
-            >
-              {tab.icon} {tab.label}
-            </button>
-          ))}
+          <button 
+            className="pb-4 font-black text-[10px] tracking-[0.2em] uppercase flex items-center gap-2 text-black border-b-4 border-black"
+          >
+            <BarChart3 size={16} strokeWidth={2.5} /> Neural Markers
+          </button>
         </div>
 
-        {modalTab === 'scores' ? (
-          <div className="space-y-8 animate-fadeIn">
-
-            {scoringData && scoringData.category_scores ? (
-              // Use category_scores structure: main parameters with sub-parameters
-              Object.values(scoringData.category_scores).map((category, i) => {
+        <div className="space-y-8 animate-fadeIn">
+          {scoringData && scoringData.category_scores ? (
+            // Use category_scores structure: main parameters with sub-parameters
+            Object.values(scoringData.category_scores).map((category, i) => {
                 const categoryKey = `category-${i}-${category.name}`;
                 const isCategoryExpanded = expandedCategory === categoryKey;
                 const hasSubParams = category.parameters && category.parameters.length > 0;
@@ -1195,9 +1569,9 @@ export default function App() {
                   </div>
                 );
               })
-            ) : scoringData && scoringData.criteria_scores ? (
-              // Fallback: Group by category if available, otherwise show all parameters
-              (() => {
+          ) : scoringData && scoringData.criteria_scores ? (
+            // Fallback: Group by category if available, otherwise show all parameters
+            (() => {
                 const categories = {};
                 scoringData.criteria_scores.forEach(param => {
                   const categoryName = param.category || 'Parameters';
@@ -1282,50 +1656,12 @@ export default function App() {
               </div>
                 ));
               })()
-            ) : (
-              <div className="text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
-                No scoring data available. Run AI Scoring first.
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-8 animate-fadeIn">
-            {reportData?.summaries ? (
-              <>
-                {reportData.summaries.overall_summary && (
-                  <div className="p-8 bg-white border-2 border-black/20">
-                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <Activity size={14} strokeWidth={3} /> Overall Summary
-                    </h4>
-                    <p className="text-black font-medium leading-[1.8] text-xs">{reportData.summaries.overall_summary}</p>
-                  </div>
-                )}
-                {reportData.summaries.client_summary && (
-                  <div className="p-8 bg-white border-2 border-black/20">
-                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <Activity size={14} strokeWidth={3} /> Client Summary
-                    </h4>
-                    <p className="text-black font-medium leading-[1.8] text-xs">{reportData.summaries.client_summary}</p>
-                  </div>
-                )}
-                {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment ? (
-                  <div className="p-8 bg-white border-2 border-black/20">
-                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <Activity size={14} strokeWidth={3} /> Sentiment Analysis
-                    </h4>
-                    <p className="text-black font-medium leading-[1.8] text-xs">
-                      Core Sentiment: {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'N/A'}
-                    </p>
-                  </div>
-                ) : null}
-              </>
-            ) : (
-              <div className="col-span-2 text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
-                No report summaries available. Generate report first.
-              </div>
-            )}
-          </div>
-        )}
+          ) : (
+            <div className="text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
+              No scoring data available. Run AI Scoring first.
+            </div>
+          )}
+        </div>
       </Modal>
 
       {/* STYLES */}
