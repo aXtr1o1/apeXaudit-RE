@@ -2,7 +2,7 @@
 Pydantic models and schemas for API requests and responses.
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
 
@@ -20,4 +20,11 @@ class TranscriptionResponse(BaseModel):
     speaker_segments: List[SpeakerSegment]
     language_code: Optional[str] = None
     duration: Optional[float] = None
+
+
+class PptGenerateRequest(BaseModel):
+    """Request model for PPT generation."""
+    template_id: str
+    data: Dict[str, Any]
+    mode: Optional[str] = None
 

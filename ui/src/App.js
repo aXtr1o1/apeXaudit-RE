@@ -15,6 +15,8 @@ import {
   FileText,
   Download
 } from 'lucide-react';
+import logoDark from './assets/logo-dark.png';
+import logoLight from './assets/logo-light.png';
 
 // --- STYLING TOKENS (aXtrLabs Creative Bible V1 - Brutalist Minimal) ---
 const COLORS = {
@@ -33,21 +35,48 @@ const COLORS = {
 // --- API CONFIGURATION ---
 const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
+// --- UTILITY FUNCTIONS ---
+const parseMarkdownBold = (text) => {
+  if (!text) return null;
+  
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      const boldText = part.slice(2, -2);
+      return <strong key={index} className="font-black">{boldText}</strong>;
+    }
+    return <span key={index}>{part}</span>;
+  });
+};
+
 // --- API FUNCTIONS ---
 const transcribeAudio = async (file) => {
-  const formData = new FormData();
-  formData.append('file', file);
-  
-  const response = await fetch(`${API_BASE_URL}/transcribe-audio`, {
-    method: 'POST',
-    body: formData,
-  });
-  
-  if (!response.ok) {
-    throw new Error(`Transcription failed: ${response.statusText}`);
+  if (!file) {
+    throw new Error('No file provided');
   }
   
-  return await response.json();
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  
+  try {
+    const response = await fetch(`${API_BASE_URL}/transcribe-audio`, {
+      method: 'POST',
+      body: formData,
+      // Don't set Content-Type header - browser will set it automatically with boundary
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(errorData.detail || `Transcription failed: ${response.statusText}`);
+    }
+    
+    return await response.json();
+  } catch (error) {
+    if (error instanceof TypeError && error.message.includes('fetch')) {
+      throw new Error('Network error: Could not connect to server. Make sure the backend is running.');
+    }
+    throw error;
+  }
 };
 
 const scoreTranscript = async (transcriptData) => {
@@ -88,24 +117,82 @@ const generateReport = async (transcriptData, scoreData) => {
   return await response.json();
 };
 
+const fetchPptTemplates = async () => {
+  const response = await fetch(`${API_BASE_URL}/ppt-templates`);
+  if (!response.ok) {
+    throw new Error(`Template fetch failed: ${response.statusText}`);
+  }
+  return await response.json();
+};
+
+const generatePpt = async (templateId, data) => {
+  const response = await fetch(`${API_BASE_URL}/generate-ppt`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      template_id: templateId,
+      data,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`PPT generation failed: ${response.statusText}`);
+  }
+
+  return await response.blob();
+};
+
 // --- SUB-COMPONENTS ---
 
-const StepButton = ({ step, active, completed, onClick, disabled }) => (
+const StepButton = ({ step, active, completed, onClick, disabled, isDark }) => (
   <button
     onClick={onClick}
     disabled={disabled}
     className={`group relative flex items-center gap-3 px-5 py-3 transition-all duration-300 border-2
       ${disabled ? 'opacity-20 cursor-not-allowed' : 'cursor-pointer'}
-      ${active ? 'bg-white text-black border-white' : 'bg-transparent text-white border-white/20 hover:border-white/40'}
+      ${
+        isDark
+          ? active
+            ? 'bg-white text-black border-white'
+            : 'bg-transparent text-white border-white/20 hover:border-white/40'
+          : active
+            ? 'bg-black text-white border-black'
+            : 'bg-transparent text-black border-black/20 hover:border-black'
+      }
     `}
   >
     <div className={`w-6 h-6 flex items-center justify-center text-[10px] font-black border
-      ${active ? 'bg-black text-white border-black' : completed ? 'bg-white text-black border-white' : 'bg-transparent border-white/20 text-white/40'}
+      ${
+        isDark
+          ? active
+            ? 'bg-black text-white border-black'
+            : completed
+              ? 'bg-white text-black border-white'
+              : 'bg-transparent border-white/20 text-white/40'
+          : active
+            ? 'bg-white text-black border-black'
+            : completed
+              ? 'bg-black text-white border-black'
+              : 'bg-transparent border-black/20 text-black/40'
+      }
     `}>
       {completed ? <Check size={12} strokeWidth={3} /> : step.id}
     </div>
     <div className="text-left">
-      <span className={`block text-[10px] font-black leading-none uppercase tracking-[0.15em] ${active ? 'text-black' : 'text-white/60'}`}>
+      <span
+        className={
+          'block text-[10px] font-black leading-none uppercase tracking-[0.15em] ' +
+          (isDark
+            ? active
+              ? 'text-black'
+              : 'text-white/60'
+            : active
+              ? 'text-white'
+              : 'text-black/60')
+        }
+      >
         {step.label}
       </span>
     </div>
@@ -176,6 +263,49 @@ export default function App() {
   const [engagementCurve, setEngagementCurve] = useState(null);
   const [reportData, setReportData] = useState(null);
   const [error, setError] = useState(null);
+  const [expandedCategory, setExpandedCategory] = useState(null);
+  const [expandedParam, setExpandedParam] = useState(null);
+  const [isDark, setIsDark] = useState(true);
+  const [reportTab, setReportTab] = useState('engagement');
+  const [isHeaderHidden, setIsHeaderHidden] = useState(false);
+  const [pptTemplates, setPptTemplates] = useState([]);
+  const [pptTemplateId, setPptTemplateId] = useState('');
+  const [isPptGenerating, setIsPptGenerating] = useState(false);
+
+  // Hide header when scrolling down, show when scrolling up / at top
+  useEffect(() => {
+    let lastScrollY = window.scrollY;
+
+    const handleScroll = () => {
+      const currentY = window.scrollY;
+      const isScrollingDown = currentY > lastScrollY;
+
+      if (currentY > 80 && isScrollingDown) {
+        setIsHeaderHidden(true);
+      } else {
+        setIsHeaderHidden(false);
+      }
+
+      lastScrollY = currentY;
+    };
+
+    window.addEventListener('scroll', handleScroll);
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    fetchPptTemplates()
+      .then((data) => {
+        const templates = data?.templates || [];
+        setPptTemplates(templates);
+        if (templates.length > 0) {
+          setPptTemplateId((prev) => prev || templates[0].id);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load PPT templates:', err);
+      });
+  }, []);
 
   const steps = [
     { id: 1, label: 'Choose Audio' },
@@ -269,31 +399,61 @@ export default function App() {
       setActiveStep(4);
     } else {
       // Default behavior
-      setIsProcessing(true);
-      setTimeout(() => {
-        setIsProcessing(false);
-        setCompletedSteps(prev => [...new Set([...prev, activeStep])]);
-        setActiveStep(prev => Math.min(prev + 1, 4));
-      }, 1200);
+    setIsProcessing(true);
+    setTimeout(() => {
+      setIsProcessing(false);
+      setCompletedSteps(prev => [...new Set([...prev, activeStep])]);
+      setActiveStep(prev => Math.min(prev + 1, 4));
+    }, 1200);
     }
   };
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans selection:bg-white/20 overflow-x-hidden">
+    <div
+      className={
+        'min-h-screen overflow-x-hidden font-sans selection:bg-white/20 ' +
+        (isDark ? 'bg-black text-white' : 'bg-white text-black')
+      }
+    >
       {/* HEADER & PIPELINE TRACKER */}
-      <header className="sticky top-0 z-40 bg-black border-b-4 border-white py-6 px-8">
+      <header
+        className={
+          `sticky top-0 z-40 px-8 border-b-4 transition-transform duration-300 ` +
+          (isHeaderHidden && activeStep !== 1 ? '-translate-y-full' : 'translate-y-0') +
+          ' ' +
+          (isDark ? 'bg-black border-white py-4' : 'bg-white border-black py-4')
+        }
+      >
         <div className="max-w-[1600px] mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 bg-white flex items-center justify-center border-2 border-white">
-              <ShieldCheck size={32} className="text-black" strokeWidth={2.5} />
-            </div>
-            <div>
-              <span className="block font-black text-3xl tracking-tighter leading-none text-white uppercase">APEX AUDIT</span>
-              <span className="text-[9px] font-black text-white tracking-[0.25em] uppercase opacity-70">Realtime Intelligence Engine</span>
+            <div className="flex flex-col items-start">
+              <div className="h-10 flex items-center">
+                {isDark ? (
+                  <img
+                    src={logoLight}
+                    alt="aXtrLabs - The AI Company"
+                    className="h-10 w-auto"
+                  />
+                ) : (
+                  <img
+                    src={logoDark}
+                    alt="aXtrLabs - The AI Company"
+                    className="h-10 w-auto"
+                  />
+                )}
+              </div>
+              <span className="mt-2 text-[9px] font-black tracking-[0.25em] uppercase">
+                Apex Audit System
+              </span>
             </div>
           </div>
           
-          <nav className="flex items-center gap-3 bg-black p-2 border-2 border-white/20">
+          <nav
+            className={
+              `flex items-center gap-3 p-2 border-2 ` +
+              (isDark ? 'bg-black border-white/20' : 'bg-white border-black/20')
+            }
+          >
             {steps.map((step) => (
               <StepButton 
                 key={step.id}
@@ -301,25 +461,52 @@ export default function App() {
                 active={activeStep === step.id}
                 completed={completedSteps.includes(step.id)}
                 disabled={step.id > Math.max(...completedSteps, 0) + 1}
+                isDark={isDark}
                 onClick={() => handleStepClick(step.id)}
               />
             ))}
           </nav>
 
           <div className="flex items-center gap-6">
-             <div className="text-right hidden 2xl:block">
-                <p className="text-[8px] font-black text-white/40 uppercase tracking-[0.2em] mb-2">Session Time</p>
-                <div className="flex items-center gap-1">
-                  <Clock size={14} className="text-white" />
-                  <span className="text-white font-black text-sm">3:00</span>
-                </div>
-             </div>
-             <div className="h-12 w-[2px] bg-white/20 hidden 2xl:block" />
-             <div className="flex items-center gap-3">
-               <div className="w-12 h-12 bg-white/10 border-2 border-white/20 flex items-center justify-center">
-                 <User size={20} className="text-white" strokeWidth={2.5} />
-               </div>
-             </div>
+            <div className="text-right hidden 2xl:block">
+              <p
+                className={
+                  `text-[8px] font-black uppercase tracking-[0.2em] mb-2 ` +
+                  (isDark ? 'text-white/40' : 'text-black/40')
+                }
+              >
+                Session Time
+              </p>
+              <div className="flex items-center gap-1">
+                <Clock size={14} className={isDark ? 'text-white' : 'text-black'} />
+                <span className={isDark ? 'text-white font-black text-sm' : 'text-black font-black text-sm'}>
+                  3:00
+                </span>
+              </div>
+            </div>
+            <div className={isDark ? 'h-12 w-[2px] bg-white/20 hidden 2xl:block' : 'h-12 w-[2px] bg-black/20 hidden 2xl:block'} />
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setIsDark(prev => !prev)}
+                className={
+                  'hidden md:inline-flex items-center px-3 py-1.5 border-2 text-[9px] font-black uppercase tracking-[0.2em] transition-all ' +
+                  (isDark
+                    ? 'border-white text-white hover:bg-white hover:text-black'
+                    : 'border-black text-black hover:bg-black hover:text-white')
+                }
+              >
+                {isDark ? 'Light Mode' : 'Dark Mode'}
+              </button>
+              <div className={isDark ? 'h-8 w-[1px] bg-white/30 hidden md:block' : 'h-8 w-[1px] bg-black/20 hidden md:block'} />
+              <div
+                className={
+                  'w-12 h-12 flex items-center justify-center border-2 ' +
+                  (isDark ? 'bg-white/10 border-white/20' : 'bg-black/5 border-black/20')
+                }
+              >
+                <User size={20} className={isDark ? 'text-white' : 'text-black'} strokeWidth={2.5} />
+              </div>
+            </div>
           </div>
         </div>
       </header>
@@ -351,31 +538,31 @@ export default function App() {
                         <FileAudio size={24} strokeWidth={2.5} />
                       </div>
                       <div className="overflow-hidden flex-1">
-                        <p className="text-black font-black text-sm truncate">call_log_X992.wav</p>
-                        <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.2em]">Master Archive</p>
+                        <p className="text-black font-black text-sm truncate">{audioFile?.name || 'No file selected'}</p>
+                        <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.2em]">Audio Source</p>
                       </div>
                     </div>
                     {audioFile && (
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="p-3 bg-white border border-black/20">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="p-3 bg-white border border-black/20">
                           <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">File Size</p>
                           <p className="text-black font-black text-sm">
                             {audioFile.size ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB` : 'N/A'}
                           </p>
-                        </div>
-                        <div className="p-3 bg-white border border-black/20">
+                      </div>
+                      <div className="p-3 bg-white border border-black/20">
                           <p className="text-[#4D4D4D] text-[8px] font-black uppercase mb-1 tracking-wider">Format</p>
                           <p className="text-black font-black text-sm">{audioFile.type || audioFile.name?.split('.').pop()?.toUpperCase() || 'N/A'}</p>
-                        </div>
                       </div>
+                    </div>
                     )}
                   </div>
                   
                   {transcriptData && (
-                    <div className="space-y-2">
-                      <h4 className="text-black text-[10px] font-black uppercase tracking-[0.15em] flex items-center gap-2 mb-3 pb-2 border-b-2 border-black">
+                  <div className="space-y-2">
+                    <h4 className="text-black text-[10px] font-black uppercase tracking-[0.15em] flex items-center gap-2 mb-3 pb-2 border-b-2 border-black">
                         <Activity size={14} className="text-black" strokeWidth={3} /> Pipeline Status
-                      </h4>
+                    </h4>
                       <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
                         <Check size={14} className="text-black" strokeWidth={3} /> Transcription Complete
                       </div>
@@ -387,9 +574,9 @@ export default function App() {
                       {transcriptData.language_code && (
                         <div className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
                           <Check size={14} className="text-black" strokeWidth={3} /> Language: {transcriptData.language_code.toUpperCase()}
-                        </div>
+                      </div>
                       )}
-                    </div>
+                  </div>
                   )}
 
                   <button 
@@ -404,7 +591,7 @@ export default function App() {
             </div>
             <div className="col-span-8">
               <Card title="Interactive Transcript" badge="SYNCED" icon={Waves}>
-                <div className="h-[600px] overflow-y-auto pr-4 custom-scrollbar">
+                <div className="h-[500px] overflow-y-auto pr-4 custom-scrollbar">
                   {transcriptData && transcriptData.speaker_segments && transcriptData.speaker_segments.length > 0 ? (
                     transcriptData.speaker_segments.map((segment, i) => {
                       const timeStr = segment.start_time 
@@ -413,26 +600,26 @@ export default function App() {
                       const speaker = segment.speaker || 'Unknown';
                       
                       return (
-                        <div key={i} className="mb-8 last:mb-0 group animate-slideUp" style={{ animationDelay: `${i * 80}ms` }}>
-                          <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-3">
-                              <div className={`w-8 h-8 flex items-center justify-center font-black text-xs border-2 ${
+                    <div key={i} className="mb-8 last:mb-0 group animate-slideUp" style={{ animationDelay: `${i * 80}ms` }}>
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`w-8 h-8 flex items-center justify-center font-black text-xs border-2 ${
                                 speaker.toLowerCase().includes('agent') ? 'bg-black text-white border-black' : 'bg-white text-black border-black'
-                              }`}>
+                          }`}>
                                 {speaker[0]?.toUpperCase() || 'U'}
-                              </div>
-                              <div>
-                                <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${
-                                  speaker.toLowerCase().includes('agent') ? 'text-black' : 'text-[#4D4D4D]'
-                                }`}>
-                                  {speaker}
-                                </span>
-                                <span className="text-[#B3B3B3] text-[8px] font-bold uppercase tracking-wider">ID: {segment.speaker_id || 'N/A'}</span>
-                              </div>
-                            </div>
-                            <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{timeStr}]</span>
                           </div>
-                          <p className="text-black text-sm leading-[1.7] font-medium pl-11 border-l-2 border-black/10">
+                          <div>
+                            <span className={`block text-[9px] font-black uppercase tracking-[0.15em] ${
+                                  speaker.toLowerCase().includes('agent') ? 'text-black' : 'text-[#4D4D4D]'
+                            }`}>
+                                  {speaker}
+                            </span>
+                                <span className="text-[#B3B3B3] text-[8px] font-bold uppercase tracking-wider">ID: {segment.speaker_id || 'N/A'}</span>
+                          </div>
+                        </div>
+                            <span className="text-[#4D4D4D] text-[9px] font-mono bg-[#F8F8F8] border border-black/10 px-2 py-1">[{timeStr}]</span>
+                      </div>
+                      <p className="text-black text-xs leading-[1.6] font-medium pl-11 border-l-2 border-black/10">
                             {segment.text || segment.transcript || ''}
                           </p>
                         </div>
@@ -440,7 +627,7 @@ export default function App() {
                     })
                   ) : transcriptData && transcriptData.transcription ? (
                     <div className="p-6">
-                      <p className="text-black text-sm leading-[1.7] font-medium whitespace-pre-wrap">
+                      <p className="text-black text-xs leading-[1.6] font-medium whitespace-pre-wrap">
                         {transcriptData.transcription}
                       </p>
                     </div>
@@ -461,27 +648,27 @@ export default function App() {
           <div className="grid grid-cols-12 gap-8">
             <div className="col-span-7">
               <Card title="Compliance Index" badge="v4.2" icon={ShieldCheck}>
-                <div className="flex flex-col items-center justify-center py-12">
-                  <div className="relative flex items-center justify-center mb-10 border-8 border-black p-16 bg-white">
+                <div className="flex flex-col items-center justify-center py-6">
+                  <div className="relative flex items-center justify-center mb-5 border-4 border-black p-8 bg-white">
                     <div className="flex flex-col items-center justify-center">
-                      <span className="text-[140px] font-black text-black tracking-tighter leading-none">
+                      <span className="text-[72px] font-black text-black tracking-tighter leading-none">
                         {scoringData ? Math.round(scoringData.percentage || 0) : 76}
                       </span>
-                      <div className="flex items-center gap-2 bg-black px-4 py-2 mt-4">
-                        <Activity size={12} className="text-white" strokeWidth={3} />
+                      <div className="flex items-center gap-2 bg-black px-3 py-1 mt-3">
+                        <Activity size={10} className="text-white" strokeWidth={3} />
                         <span className="text-white font-black text-[8px] uppercase tracking-[0.2em]">
                           Score: {scoringData ? `${scoringData.total_score || 0}/${scoringData.total_points || 100}` : 'N/A'}
                         </span>
                       </div>
                     </div>
                   </div>
-                  <div className="w-full bg-black text-white px-8 py-5 flex items-center gap-4 border-4 border-black">
-                    <div className="w-8 h-8 bg-white flex items-center justify-center text-black">
-                      <Check size={18} strokeWidth={4} />
+                  <div className="w-full bg-black text-white px-5 py-3.5 flex items-center gap-3 border-2 border-black">
+                    <div className="w-6 h-6 bg-white flex items-center justify-center text-black">
+                      <Check size={14} strokeWidth={3} />
                     </div>
                     <div>
-                      <p className="font-black text-xs uppercase leading-none mb-1">AUDIT PROTOCOL MET</p>
-                      <p className="text-[9px] font-bold opacity-70 uppercase tracking-wider">
+                      <p className="font-black text-[9px] uppercase leading-none mb-0.5">AUDIT PROTOCOL MET</p>
+                      <p className="text-[8px] font-bold opacity-70 uppercase tracking-wider">
                         {scoringData?.rubric_title || 'High-grade resolution accuracy'}
                       </p>
                     </div>
@@ -491,13 +678,9 @@ export default function App() {
             </div>
             <div className="col-span-5">
               <Card title="Metric Distribution" icon={Activity} className="h-full">
-                <div className="flex flex-col justify-between h-[450px]">
+                <div className="flex flex-col justify-between h-[400px]">
                   <div className="space-y-6">
-                    {scoringData?.metadata?.fatal_error_reason ? (
-                      <p className="text-black text-xs leading-[1.8] font-bold bg-[#F8F8F8] p-5 border-l-4 border-black uppercase tracking-wide">
-                        {scoringData.metadata.fatal_error_reason}
-                      </p>
-                    ) : scoringData?.metadata ? (
+                    {scoringData?.metadata ? (
                       <p className="text-[#4D4D4D] text-xs leading-[1.8] font-medium bg-[#F8F8F8] p-5 border-l-4 border-black">
                         Scoring System: {scoringData.metadata.scoring_system || 'N/A'} | 
                         Model: {scoringData.metadata.model_used || 'N/A'} | 
@@ -505,9 +688,26 @@ export default function App() {
                         Segments: {scoringData.metadata.num_segments || 0}
                       </p>
                     ) : null}
-                    {scoringData && scoringData.criteria_scores && scoringData.criteria_scores.length > 0 ? (
+                    {scoringData && scoringData.category_scores ? (
+                    <div className="space-y-4">
+                        {Object.values(scoringData.category_scores).map((category, i) => {
+                          const percentage = category.max_points ? ((category.score || 0) / category.max_points * 100).toFixed(0) : 0;
+                          return (
+                        <div key={i} className="group cursor-default">
+                          <div className="flex items-center justify-between mb-2">
+                                 <span className="text-[9px] font-black uppercase text-black tracking-[0.15em]">{category.name}</span>
+                                 <span className="text-xs font-black text-black">{percentage}%</span>
+                          </div>
+                          <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                                 <div className="h-full bg-black transition-all duration-1000" style={{ width: `${percentage}%` }} />
+                          </div>
+                        </div>
+                          );
+                        })}
+                      </div>
+                    ) : scoringData && scoringData.criteria_scores && scoringData.criteria_scores.length > 0 ? (
                       <div className="space-y-4">
-                        {scoringData.criteria_scores.slice(0, 3).map((param, i) => {
+                        {scoringData.criteria_scores.map((param, i) => {
                           const percentage = param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100).toFixed(0) : 0;
                           return (
                             <div key={i} className="group cursor-default">
@@ -517,7 +717,7 @@ export default function App() {
                               </div>
                               <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
                                  <div className="h-full bg-black transition-all duration-1000" style={{ width: `${percentage}%` }} />
-                              </div>
+                    </div>
                             </div>
                           );
                         })}
@@ -544,148 +744,290 @@ export default function App() {
 
         {/* SECTION 3: REPORT */}
         {activeStep === 4 && (
-          <div className="grid grid-cols-3 gap-6">
-            <Card title="Engagement Curve" delay={100} badge="AI-GENERATED" icon={Activity}>
-              <div className="space-y-6">
-                {reportData?.summaries?.overall_summary ? (
-                  <p className="text-black font-medium leading-[1.7] text-sm">
-                    {reportData.summaries.overall_summary}
-                  </p>
-                ) : engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary ? (
-                  <p className="text-black font-medium leading-[1.7] text-sm">
-                    {engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary}
-                  </p>
-                ) : null}
-                <div className="p-6 bg-black border-2 border-black">
-                  <div className="flex items-center justify-between mb-5">
-                    <span className="text-white/60 text-[8px] font-black uppercase tracking-[0.2em]">Sentiment Trace</span>
-                    <div className="flex gap-1">
-                       <span className="w-2 h-2 bg-white animate-pulse" />
-                       <span className="w-2 h-2 bg-white/30" />
+          <div className="grid grid-cols-12 gap-8">
+            {/* Left: Tabs */}
+            <div className="col-span-3">
+              <Card title="Report Views" delay={100} icon={Activity}>
+                <div className="flex flex-col gap-3">
+                  {[
+                    { id: 'engagement', label: 'Engagement Curve', icon: Activity },
+                    { id: 'agent', label: 'Agent Scorecard', icon: User },
+                    { id: 'client', label: 'Client Outcome', icon: Waves },
+                  ].map((tab) => {
+                    const IconCmp = tab.icon;
+                    const isActive = reportTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        onClick={() => setReportTab(tab.id)}
+                        className={`w-full flex items-center justify-between px-4 py-3 border-2 text-left text-[10px] font-black uppercase tracking-[0.15em] transition-all ${
+                          isActive
+                            ? 'bg-black text-white border-black'
+                            : 'bg-white text-black border-black/20 hover:border-black'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <IconCmp size={14} strokeWidth={2.5} />
+                          {tab.label}
+                        </span>
+                        {isActive && <span className="text-[8px] opacity-70">ACTIVE</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+            </div>
+
+            {/* Right: Content */}
+            <div className="col-span-9">
+              {reportTab === 'engagement' && (
+                <Card title="Engagement Curve" delay={100} badge="AI-GENERATED" icon={Activity}>
+                  <div className="space-y-6">
+                    {reportData?.summaries?.overall_summary ? (
+                      <p className="text-black font-medium leading-[1.6] text-xs">
+                        {reportData.summaries.overall_summary}
+                      </p>
+                    ) : engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary ? (
+                      <p className="text-black font-medium leading-[1.6] text-xs">
+                        {engagementCurve?.engagement_summary || scoringData?.engagement_curve?.engagement_summary}
+                      </p>
+                    ) : null}
+                    <div className="p-6 bg-black border-2 border-black">
+                      <div className="flex items-center justify-between mb-4">
+                        <span className="text-white/60 text-[8px] font-black uppercase tracking-[0.2em]">
+                          Sentiment Trace
+                        </span>
+                        <div className="flex gap-1">
+                          <span className="w-2 h-2 bg-white animate-pulse" />
+                          <span className="w-2 h-2 bg-white/30" />
+                        </div>
+                      </div>
+                      <div className="flex items-end gap-1 h-20">
+                        {(
+                          engagementCurve?.sentiment_trace ||
+                          scoringData?.engagement_curve?.sentiment_trace || 
+                          [30, 45, 60, 50, 85, 95, 80, 70, 90, 100]
+                        ).map((h, i) => (
+                          <div
+                            key={i}
+                            className="flex-1 bg-white transition-all hover:opacity-100 opacity-80"
+                            style={{ height: `${h}%` }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex justify-between mt-4 text-[7px] font-black text-white/40 uppercase tracking-[0.2em]">
+                        {(
+                          engagementCurve?.time_labels ||
+                          scoringData?.engagement_curve?.time_labels || 
+                          ['Start', 'Mid', 'Close']
+                        ).map((label, i) => (
+                          <span key={i}>{label}</span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-4 border-t-2 border-black/10">
+                      <span className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.15em]">
+                        Core Sentiment
+                      </span>
+                      <span className="bg-black text-white px-3 py-1.5 text-[8px] font-black border border-black uppercase tracking-wider">
+                        {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'STABLE / POSITIVE'}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-end gap-1 h-16">
-                    {(engagementCurve?.sentiment_trace || scoringData?.engagement_curve?.sentiment_trace || [30, 45, 60, 50, 85, 95, 80, 70, 90, 100]).map((h, i) => (
-                      <div key={i} className="flex-1 bg-white transition-all hover:opacity-100 opacity-80" style={{ height: `${h}%` }} />
-                    ))}
-                  </div>
-                  <div className="flex justify-between mt-4 text-[7px] font-black text-white/40 uppercase tracking-[0.2em]">
-                    {(engagementCurve?.time_labels || scoringData?.engagement_curve?.time_labels || ['Start', 'Mid', 'Close']).map((label, i) => (
-                      <span key={i}>{label}</span>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex items-center justify-between pt-4 border-t-2 border-black/10">
-                  <span className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.15em]">Core Sentiment</span>
-                  <span className="bg-black text-white px-4 py-1.5 text-[8px] font-black border border-black uppercase tracking-wider">
-                    {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'STABLE / POSITIVE'}
-                  </span>
-                </div>
-              </div>
-            </Card>
+                </Card>
+              )}
 
-            <Card title="Agent Scorecard" delay={200} badge="AUDIT" icon={User}>
-              <div className="space-y-8">
-                {reportData?.summaries?.agent_summary?.well_performed && reportData.summaries.agent_summary.well_performed.length > 0 && (
-                  <div>
-                    <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <Check size={14} strokeWidth={3} /> Core Competencies
-                    </h4>
-                    <ul className="space-y-2">
-                      {reportData.summaries.agent_summary.well_performed.map((item, i) => (
-                        <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-[#F8F8F8] border border-black/20">
-                          <div className="w-1.5 h-1.5 bg-black" /> {item}
-                        </li>
-                      ))}
-                    </ul>
+              {reportTab === 'agent' && (
+                <Card title="Agent Scorecard" delay={100} badge="AUDIT" icon={User}>
+                  <div className="space-y-6">
+                    {reportData?.summaries?.agent_summary?.well_performed &&
+                      reportData.summaries.agent_summary.well_performed.length > 0 && (
+                        <div>
+                          <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-3 flex items-center gap-2 border-b-2 border-black pb-2">
+                            <Check size={16} strokeWidth={3} /> Core Competencies
+                          </h4>
+                          <ul className="space-y-2">
+                            {reportData.summaries.agent_summary.well_performed.map((item, i) => (
+                              <li
+                                key={i}
+                                className="flex items-center gap-3 text-black text-[11px] font-bold p-3 bg-[#F8F8F8] border border-black/20"
+                              >
+                                <div className="w-1.5 h-1.5 bg-black" />
+                                <span>{parseMarkdownBold(item)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    {reportData?.summaries?.agent_summary?.areas_of_improvement &&
+                      reportData.summaries.agent_summary.areas_of_improvement.length > 0 && (
+                        <div>
+                          <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-3 flex items-center gap-2 border-b-2 border-black pb-2">
+                            <X size={16} strokeWidth={3} /> Improvements
+                          </h4>
+                          <ul className="space-y-2">
+                            {reportData.summaries.agent_summary.areas_of_improvement.map((item, i) => (
+                              <li
+                                key={i}
+                                className="flex items-center gap-3 text-black text-[11px] font-bold p-3 bg-white border-2 border-black/30"
+                              >
+                                <div className="w-1.5 h-1.5 bg-black" />
+                                <span>{parseMarkdownBold(item)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    {(!reportData?.summaries?.agent_summary ||
+                      (!reportData.summaries.agent_summary.well_performed?.length &&
+                        !reportData.summaries.agent_summary.areas_of_improvement?.length)) && (
+                        <div className="text-center py-10 text-[#4D4D4D] text-sm uppercase tracking-wide">
+                          No agent summary available
+                        </div>
+                      )}
                   </div>
-                )}
-                {reportData?.summaries?.agent_summary?.areas_of_improvement && reportData.summaries.agent_summary.areas_of_improvement.length > 0 && (
-                  <div>
-                    <h4 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <X size={14} strokeWidth={3} /> Improvements
-                    </h4>
-                    <ul className="space-y-2">
-                      {reportData.summaries.agent_summary.areas_of_improvement.map((item, i) => (
-                        <li key={i} className="flex items-center gap-3 text-black text-[10px] font-bold p-3 bg-white border-2 border-black/30">
-                          <div className="w-1.5 h-1.5 bg-black" /> {item}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {(!reportData?.summaries?.agent_summary || 
-                  (!reportData.summaries.agent_summary.well_performed?.length && !reportData.summaries.agent_summary.areas_of_improvement?.length)) && (
-                  <div className="text-center py-8 text-[#4D4D4D] text-sm uppercase tracking-wide">
-                    No agent summary available
-                  </div>
-                )}
-              </div>
-            </Card>
+                </Card>
+              )}
 
-            <Card title="Client Outcome" delay={300} badge="RETENTION" icon={Waves}>
-              <div className="space-y-6">
-                 {reportData?.summaries?.client_summary ? (
-                   <div className="relative p-5 bg-[#F8F8F8] border-l-4 border-black">
-                      <p className="text-black text-xs leading-[1.7] font-medium relative z-10">
-                        {reportData.summaries.client_summary}
-                      </p>
-                   </div>
-                 ) : null}
-                 {scoringData && (
-                   <div className="grid grid-cols-2 gap-4">
-                      <div className="p-4 bg-white border-2 border-black/20 text-center">
-                         <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Score</p>
-                         <p className="text-black font-black text-xs">{scoringData.total_score || 0}/{scoringData.total_points || 100}</p>
+              {reportTab === 'client' && (
+                <Card title="Client Outcome" delay={100} badge="RETENTION" icon={Waves}>
+                  <div className="space-y-6">
+                    {reportData?.summaries?.client_summary && (
+                      <div className="relative p-5 bg-[#F8F8F8] border-l-4 border-black">
+                        <p className="text-black text-xs leading-[1.6] font-medium relative z-10">
+                          {reportData.summaries.client_summary}
+                        </p>
                       </div>
-                      <div className="p-4 bg-white border-2 border-black/20 text-center">
-                         <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-2">Percentage</p>
-                         <p className="text-black font-black text-xs">{Math.round(scoringData.percentage || 0)}%</p>
+                    )}
+                    {scoringData && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="p-4 bg-white border-2 border-black/20 text-center">
+                          <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-1">
+                            Score
+                          </p>
+                          <p className="text-black font-black text-xs">
+                            {scoringData.total_score || 0}/{scoringData.total_points || 100}
+                          </p>
+                        </div>
+                        <div className="p-4 bg-white border-2 border-black/20 text-center">
+                          <p className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-wider mb-1">
+                            Percentage
+                          </p>
+                          <p className="text-black font-black text-xs">
+                            {Math.round(scoringData.percentage || 0)}%
+                          </p>
+                        </div>
                       </div>
-                   </div>
-                 )}
-                 <button 
-                   onClick={() => {
-                     // Export functionality - can be enhanced later
-                     const data = {
-                       transcript: transcriptData,
-                       scoring: scoringData,
-                       report: reportData,
-                       engagement: engagementCurve || scoringData?.engagement_curve
-                     };
-                     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-                     const url = URL.createObjectURL(blob);
-                     const a = document.createElement('a');
-                     a.href = url;
-                     a.download = `audit-report-${Date.now()}.json`;
-                     a.click();
-                     URL.revokeObjectURL(url);
-                   }}
-                   className="w-full bg-black text-white py-4 font-black text-[9px] uppercase tracking-[0.2em] hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3"
-                 >
-                   <Download size={16} strokeWidth={2.5} /> Export Analysis Pack
-                 </button>
-              </div>
-            </Card>
+                    )}
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-3">
+                        <select
+                          value={pptTemplateId}
+                          onChange={(e) => setPptTemplateId(e.target.value)}
+                          className="flex-1 border-2 border-black px-3 py-2 text-[9px] font-black uppercase tracking-[0.2em] bg-white"
+                        >
+                          {pptTemplates.length === 0 && (
+                            <option value="">No templates found</option>
+                          )}
+                          {pptTemplates.map((template) => (
+                            <option key={template.id} value={template.id}>
+                              {template.name || template.id}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={async () => {
+                            if (!pptTemplateId) return;
+                            setIsPptGenerating(true);
+                            setError(null);
+                            try {
+                              const data = {
+                                transcript: transcriptData,
+                                scoring: scoringData,
+                                report: reportData,
+                                engagement: engagementCurve || scoringData?.engagement_curve,
+                              };
+                              const blob = await generatePpt(pptTemplateId, data);
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `audit-report-${pptTemplateId}-${Date.now()}.pptx`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            } catch (err) {
+                              setError(err.message || 'Failed to generate PPT');
+                              console.error('PPT generation error:', err);
+                            } finally {
+                              setIsPptGenerating(false);
+                            }
+                          }}
+                          disabled={!pptTemplateId || isPptGenerating}
+                          className="border-2 border-black px-4 py-2 text-[9px] font-black uppercase tracking-[0.2em] bg-black text-white hover:bg-white hover:text-black transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {isPptGenerating ? 'Generating...' : 'Download PPTX'}
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        const data = {
+                          transcript: transcriptData,
+                          scoring: scoringData,
+                          report: reportData,
+                          engagement: engagementCurve || scoringData?.engagement_curve,
+                        };
+                        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `audit-report-${Date.now()}.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="w-full bg-black text-white py-4 font-black text-[9px] uppercase tracking-[0.2em] hover:bg-white hover:text-black border-2 border-black transition-all flex items-center justify-center gap-3"
+                    >
+                      <Download size={16} strokeWidth={2.5} /> Export Analysis Pack
+                    </button>
+                  </div>
+                </Card>
+              )}
+            </div>
           </div>
         )}
 
         {/* STEP 1: WELCOME SCREEN */}
         {activeStep === 1 && (
-          <div className="flex flex-col items-center justify-center py-32 animate-fadeIn">
-            <div className="relative mb-12 border-8 border-white p-12 bg-black">
-               <div className="w-32 h-32 bg-white flex items-center justify-center text-black">
+          <div className="flex flex-col items-center justify-center py-10 lg:py-16 animate-fadeIn">
+            <div className="relative mb-8 lg:mb-10 border-6 border-white p-8 lg:p-10 bg-black">
+               <div className="w-20 h-20 lg:w-28 lg:h-28 bg-white flex items-center justify-center text-black">
                  <FileAudio size={72} strokeWidth={2} />
                </div>
             </div>
-            <h1 className="text-[80px] font-black mb-8 tracking-tighter text-center leading-none uppercase text-white">
-              Deploy Audit <span className="block mt-2">Engine</span>
+            <h1
+              className={
+                'text-3xl md:text-4xl lg:text-5xl font-black mb-5 lg:mb-7 tracking-tighter text-center leading-none uppercase ' +
+                (isDark ? 'text-white' : 'text-black')
+              }
+            >
+              Apex Call <span className="block mt-2">Audit System</span>
             </h1>
-            <p className="text-white/60 mb-16 text-center max-w-2xl text-sm font-bold leading-relaxed uppercase tracking-wide">
-              Initialize deep neural transcription and multi-variant compliance analysis for high-fidelity enterprise call logs.
+            <p
+              className={
+                'mb-8 lg:mb-12 text-center max-w-2xl text-[11px] md:text-xs font-bold leading-relaxed uppercase tracking-wide ' +
+                (isDark ? 'text-white/60' : 'text-black/60')
+              }
+            >
+              Upload a call recording to run neural transcription, AI scoring, and auto-generated compliance reporting in a single pipeline.
             </p>
             <div className="flex flex-col items-center gap-4">
-              <label className="bg-white text-black px-16 py-6 font-black text-xs tracking-[0.2em] uppercase hover:bg-black hover:text-white border-4 border-white transition-all flex items-center gap-4 cursor-pointer">
+            <label
+              className={
+                'px-16 py-6 font-black text-xs tracking-[0.2em] uppercase border-4 transition-all flex items-center gap-4 cursor-pointer ' +
+                (isDark
+                  ? 'bg-white text-black border-white hover:bg-black hover:text-white'
+                  : 'bg-black text-white border-black hover:bg-white hover:text-black')
+              }
+            >
                 <FileAudio size={20} strokeWidth={3} /> Choose Audio File
                 <input
                   type="file"
@@ -698,12 +1040,24 @@ export default function App() {
                 />
               </label>
               {audioFile && (
-                <p className="text-white/60 text-xs uppercase tracking-wide">
+                <p
+                  className={
+                    'text-xs uppercase tracking-wide ' +
+                    (isDark ? 'text-white/60' : 'text-black/60')
+                  }
+                >
                   Selected: {audioFile.name}
                 </p>
               )}
               {error && (
-                <p className="text-white bg-black border-2 border-white px-4 py-2 text-xs uppercase tracking-wide">
+                <p
+                  className={
+                    'px-4 py-2 text-xs uppercase tracking-wide border-2 ' +
+                    (isDark
+                      ? 'text-white bg-black border-white'
+                      : 'text-black bg-white border-black')
+                  }
+                >
                   Error: {error}
                 </p>
               )}
@@ -732,36 +1086,120 @@ export default function App() {
 
         {modalTab === 'scores' ? (
           <div className="space-y-8 animate-fadeIn">
-            {scoringData?.metadata && (
-              <div className="grid grid-cols-3 gap-6">
-                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
-                   <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
-                     <ShieldCheck size={16} strokeWidth={2.5} /> Scoring System
-                   </p>
-                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.scoring_system || 'N/A'}</p>
-                </div>
-                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
-                   <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
-                     <FileAudio size={16} strokeWidth={2.5} /> Model
-                   </p>
-                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.model_used || 'N/A'}</p>
-                </div>
-                <div className="p-6 bg-white border-2 border-black/20 flex flex-col justify-between">
-                   <p className="text-black text-[8px] font-black uppercase tracking-[0.15em] mb-4 flex items-center gap-2">
-                     <Activity size={16} strokeWidth={2.5} /> Version
-                   </p>
-                   <p className="text-black text-lg font-black tracking-tight">{scoringData.metadata.version || 'N/A'}</p>
-                </div>
-              </div>
-            )}
 
-            {scoringData && scoringData.criteria_scores ? (
-              // Group by category if available, otherwise show all parameters
+            {scoringData && scoringData.category_scores ? (
+              // Use category_scores structure: main parameters with sub-parameters
+              Object.values(scoringData.category_scores).map((category, i) => {
+                const categoryKey = `category-${i}-${category.name}`;
+                const isCategoryExpanded = expandedCategory === categoryKey;
+                const hasSubParams = category.parameters && category.parameters.length > 0;
+                
+                return (
+                  <div key={i} className="space-y-6">
+                    {/* Main Parameter Header */}
+                    <div 
+                      className="flex items-center gap-3 border-b-2 border-black pb-3 cursor-pointer"
+                      onClick={() => hasSubParams && setExpandedCategory(isCategoryExpanded ? null : categoryKey)}
+                    >
+                      <div className="w-1 h-6 bg-black" />
+                      <div className="flex-1 flex items-center justify-between">
+                        <h4 className="font-black text-black uppercase tracking-[0.2em] text-[10px]">{category.name}</h4>
+                        <div className="flex items-center gap-3">
+                          <div className="text-right">
+                            <span className="font-black text-black text-sm leading-none">{category.score || 0}</span>
+                            <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{category.max_points || 0}</span>
+                          </div>
+                          {hasSubParams && (
+                            <ArrowRight 
+                              size={14} 
+                              className={`text-black transition-transform duration-300 ${isCategoryExpanded ? 'rotate-90' : ''}`}
+                              strokeWidth={2.5}
+                            />
+                          )}
+                        </div>
+                </div>
+            </div>
+
+                    {/* Sub-Parameters Grid */}
+                    {hasSubParams && isCategoryExpanded && (
+                      <div className="grid grid-cols-2 gap-6 items-start animate-fadeIn">
+                        {category.parameters.map((param, j) => {
+                          const paramKey = `${categoryKey}-param-${j}-${param.id || param.name}`;
+                          const isExpanded = expandedParam === paramKey;
+                          return (
+                            <div 
+                              key={j} 
+                              className="bg-white border-2 border-black/20 hover:border-black transition-all flex flex-col"
+                            >
+                              <div 
+                                className="p-6 cursor-pointer flex-shrink-0"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedParam(isExpanded ? null : paramKey);
+                                }}
+                              >
+                                <div className="flex items-center justify-between mb-4">
+                                  <span className="text-black font-black text-sm">{param.name}</span>
+                                  <div className="flex items-center gap-2">
+                                    <div className="text-right">
+                                       <span className="font-black text-black text-xl leading-none">{param.points_awarded || param.score || 0}</span>
+                                       <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{param.max_points || 0}</span>
+                                    </div>
+                                    <ArrowRight 
+                                      size={16} 
+                                      className={`text-black transition-transform duration-300 ${isExpanded ? 'rotate-90' : ''}`}
+                                      strokeWidth={2.5}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                                  <div 
+                                    className="bg-black h-full transition-all duration-1000 delay-500" 
+                                    style={{ width: `${param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100) : 0}%` }} 
+                                  />
+                                </div>
+                              </div>
+                              {isExpanded && (param.rationale || param.evidence || param.validation_notes) && (
+                                <div className="border-t-2 border-black/20 p-6 space-y-4 animate-fadeIn flex-1 overflow-y-auto max-h-[400px]">
+                                  {param.rationale && (
+                                    <div>
+                                      <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Rationale</h5>
+                                      <p className="text-black text-xs leading-[1.7] font-medium whitespace-pre-wrap">{param.rationale}</p>
+                                    </div>
+                                  )}
+                                  {param.evidence && Array.isArray(param.evidence) && param.evidence.length > 0 && (
+                                    <div>
+                                      <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Evidence</h5>
+                                      <ul className="space-y-2">
+                                        {param.evidence.map((evidence, idx) => (
+                                          <li key={idx} className="text-black text-xs leading-[1.6] font-medium border-l-2 border-black/20 pl-3">
+                                            {evidence}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {param.validation_notes && (
+                                    <div>
+                                      <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Validation Notes</h5>
+                                      <p className="text-black text-xs leading-[1.7] font-medium whitespace-pre-wrap">{param.validation_notes}</p>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : scoringData && scoringData.criteria_scores ? (
+              // Fallback: Group by category if available, otherwise show all parameters
               (() => {
-                // Try to group by category
                 const categories = {};
                 scoringData.criteria_scores.forEach(param => {
-                  // Try to extract category from parameter name or use default
                   const categoryName = param.category || 'Parameters';
                   if (!categories[categoryName]) {
                     categories[categoryName] = [];
@@ -770,31 +1208,78 @@ export default function App() {
                 });
                 
                 return Object.entries(categories).map(([categoryName, params], i) => (
-                  <div key={i} className="space-y-6">
-                    <div className="flex items-center gap-3 border-b-2 border-black pb-3">
-                      <div className="w-1 h-6 bg-black" />
+              <div key={i} className="space-y-6">
+                <div className="flex items-center gap-3 border-b-2 border-black pb-3">
+                  <div className="w-1 h-6 bg-black" />
                       <h4 className="font-black text-black uppercase tracking-[0.2em] text-[10px]">{categoryName}</h4>
-                    </div>
-                    <div className="grid grid-cols-2 gap-6">
-                      {params.map((param, j) => (
-                        <div key={j} className="p-6 bg-white border-2 border-black/20 hover:border-black transition-all group">
-                          <div className="flex items-center justify-between mb-4">
-                            <span className="text-black font-black text-sm">{param.name}</span>
-                            <div className="text-right">
-                               <span className="font-black text-black text-xl leading-none">{param.points_awarded || param.score || 0}</span>
-                               <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{param.max_points || 0}</span>
-                            </div>
-                          </div>
-                          <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                </div>
+                    <div className="grid grid-cols-2 gap-6 items-start">
+                      {params.map((param, j) => {
+                        const paramKey = `${i}-${j}-${param.id || param.name}`;
+                        const isExpanded = expandedParam === paramKey;
+                        return (
+                          <div 
+                            key={j} 
+                            className="bg-white border-2 border-black/20 hover:border-black transition-all flex flex-col"
+                          >
                             <div 
-                              className="bg-black h-full transition-all duration-1000 delay-500" 
-                              style={{ width: `${param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100) : 0}%` }} 
-                            />
-                          </div>
+                              className="p-6 cursor-pointer flex-shrink-0"
+                              onClick={() => setExpandedParam(isExpanded ? null : paramKey)}
+                            >
+                      <div className="flex items-center justify-between mb-4">
+                                <span className="text-black font-black text-sm">{param.name}</span>
+                                <div className="flex items-center gap-2">
+                        <div className="text-right">
+                                     <span className="font-black text-black text-xl leading-none">{param.points_awarded || param.score || 0}</span>
+                                     <span className="text-xs text-[#B3B3B3] font-bold ml-1">/{param.max_points || 0}</span>
+                                  </div>
+                                  <ArrowRight 
+                                    size={16} 
+                                    className={`text-black transition-transform duration-300 ${isExpanded ? 'rotate-90' : ''}`}
+                                    strokeWidth={2.5}
+                                  />
                         </div>
-                      ))}
+                      </div>
+                      <div className="w-full h-2 bg-[#E0E0E0] overflow-hidden">
+                                <div 
+                                  className="bg-black h-full transition-all duration-1000 delay-500" 
+                                  style={{ width: `${param.max_points ? ((param.points_awarded || param.score || 0) / param.max_points * 100) : 0}%` }} 
+                                />
+                      </div>
                     </div>
-                  </div>
+                            {isExpanded && (param.rationale || param.evidence || param.validation_notes) && (
+                              <div className="border-t-2 border-black/20 p-6 space-y-4 animate-fadeIn flex-1 overflow-y-auto max-h-[400px]">
+                                {param.rationale && (
+                                  <div>
+                                    <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Rationale</h5>
+                                    <p className="text-black text-xs leading-[1.7] font-medium whitespace-pre-wrap">{param.rationale}</p>
+                                  </div>
+                                )}
+                                {param.evidence && Array.isArray(param.evidence) && param.evidence.length > 0 && (
+                                  <div>
+                                    <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Evidence</h5>
+                                    <ul className="space-y-2">
+                                      {param.evidence.map((evidence, idx) => (
+                                        <li key={idx} className="text-black text-xs leading-[1.6] font-medium border-l-2 border-black/20 pl-3">
+                                          {evidence}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                                {param.validation_notes && (
+                                  <div>
+                                    <h5 className="text-black text-[9px] font-black uppercase tracking-[0.15em] mb-2">Validation Notes</h5>
+                                    <p className="text-black text-xs leading-[1.7] font-medium whitespace-pre-wrap">{param.validation_notes}</p>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                </div>
+              </div>
                 ));
               })()
             ) : (
@@ -831,14 +1316,6 @@ export default function App() {
                     <p className="text-black font-medium leading-[1.8] text-xs">
                       Core Sentiment: {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'N/A'}
                     </p>
-                  </div>
-                ) : null}
-                {scoringData?.fatal_error_reason ? (
-                  <div className="p-8 bg-white border-2 border-black/20">
-                    <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-black mb-4 flex items-center gap-2 border-b-2 border-black pb-2">
-                      <Activity size={14} strokeWidth={3} /> Fatal Error
-                    </h4>
-                    <p className="text-black font-medium leading-[1.8] text-xs">{scoringData.fatal_error_reason}</p>
                   </div>
                 ) : null}
               </>

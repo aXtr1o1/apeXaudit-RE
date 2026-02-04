@@ -8,7 +8,7 @@ Generates sentiment trace data for visualization in the UI.
 import logging
 from typing import Dict, Any, List, Optional
 from openai import OpenAI
-from .config import OPENAI_API_KEY, OPENAI_MODEL, AZURE_ENDPOINT
+from .config import OPENAI_API_KEY
 
 logger = logging.getLogger(__name__)
 

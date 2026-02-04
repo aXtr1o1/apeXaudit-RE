@@ -2,19 +2,21 @@
 FastAPI application main file.
 """
 
+import io
 import logging
 from pathlib import Path
 from typing import Dict, Any
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 
-from .schemas import TranscriptionResponse
+from .schemas import TranscriptionResponse, PptGenerateRequest
 from .transcription import transcribe_audio
 from .scoring import score_transcript
 from .reporting import generate_report
+from .ppt_generation import generate_pptx_bytes, list_templates
 
 # Configure logging
 logging.basicConfig(
@@ -40,6 +42,8 @@ app.add_middleware(
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Handle request validation errors with better logging."""
     logger.error(f"Request validation error: {exc.errors()}")
+    logger.error(f"Request headers: {dict(request.headers)}")
+    logger.error(f"Request content type: {request.headers.get('content-type', 'Not set')}")
     return JSONResponse(
         status_code=400,
         content={"detail": str(exc), "errors": exc.errors()}
@@ -61,17 +65,30 @@ async def root():
 
 
 @app.post("/transcribe-audio")
-async def transcribe_audio_endpoint(file: UploadFile = File(...)):
+async def transcribe_audio_endpoint(
+    request: Request,
+    file: UploadFile = File(...)
+):
     """
     Transcribe audio file endpoint.
     
     Accepts an audio file and returns transcription with speaker-wise segments and timing.
     """
+    # Log request details for debugging
+    logger.info(f"Request method: {request.method}")
+    logger.info(f"Request content-type: {request.headers.get('content-type', 'Not set')}")
+    
     # Handle case where filename might be None
     import uuid
     filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
     logger.info(f"Received transcription request for file: {filename}")
-    logger.info(f"Content type: {file.content_type}")
+    logger.info(f"File content type: {file.content_type}")
+    logger.info(f"File size: {file.size if hasattr(file, 'size') else 'Unknown'}")
+    
+    # Validate file was received
+    if file is None:
+        logger.error("No file received in request")
+        raise HTTPException(status_code=400, detail="No file provided in request")
     
     # Create temporary directory for uploaded files
     tmp_dir = Path(".tmp_audio")
@@ -81,12 +98,16 @@ async def transcribe_audio_endpoint(file: UploadFile = File(...)):
     audio_path = tmp_dir / filename
     
     try:
+        # Read file content first
+        content = await file.read()
+        if not content:
+            logger.error("Uploaded file is empty")
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        
+        logger.info(f"Received file content: {len(content)} bytes")
+        
         # Save uploaded file
         with open(audio_path, "wb") as f:
-            content = await file.read()
-            if not content:
-                logger.error("Uploaded file is empty")
-                raise HTTPException(status_code=400, detail="Uploaded file is empty")
             f.write(content)
         
         logger.info(f"Saved uploaded file to: {audio_path} (size: {len(content)} bytes)")
@@ -180,6 +201,38 @@ async def generate_report_endpoint(
             status_code=500,
             detail=f"Error generating report: {str(e)}"
         )
+
+
+@app.get("/ppt-templates")
+async def list_ppt_templates():
+    """List available PPT templates."""
+    try:
+        return {"templates": list_templates()}
+    except Exception as e:
+        logger.error(f"Error listing PPT templates: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/generate-ppt")
+async def generate_ppt_endpoint(request: PptGenerateRequest):
+    """Generate a PPTX file from a template and data payload."""
+    try:
+        pptx_bytes, filename = generate_pptx_bytes(
+            request.template_id,
+            request.data or {},
+            request.mode,
+        )
+        return StreamingResponse(
+            io.BytesIO(pptx_bytes),
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except FileNotFoundError as e:
+        logger.error(f"PPT template error: {e}")
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error generating PPT: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

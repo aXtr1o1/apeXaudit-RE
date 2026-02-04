@@ -14,7 +14,7 @@ Key features:
 import logging
 import json
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 import yaml
 
 from openai import OpenAI
@@ -678,16 +678,6 @@ Unlike binary yes/no evaluation, this system uses GRANULAR SCORING where each pa
 - Award partial credit for partial execution
 - **NA (Not Applicable) = -1**: When a parameter is genuinely not applicable, mark it as NA by setting score to -1, which automatically awards FULL maximum points
 
-# FATAL PARAMETERS (CRITICAL GATING PARAMETERS)
-
-The following parameters are FATAL - if ANY of them score 0, the entire quality score will be set to 0:
-1. **Introduction of brand** (brand_intro): Brand name must be mentioned
-2. **No False Commitment / No Wrong Information** (project_knowledge_accuracy): Agent must provide accurate information
-3. **Professional Behaviour** (professional): Agent must maintain professional conduct
-4. **Avoid being Rude and Unprofessional** (tone_voice_modulation): Agent must not be rude or unprofessional
-
-**IMPORTANT**: These fatal parameters are evaluated normally and contribute to scoring, BUT if any of them scores 0, the final total score will automatically be set to 0 regardless of other parameter scores. Evaluate these parameters strictly and accurately.
-
 Example: If a parameter has max 12 points:
 - 12 = Excellent, complete, accurate execution
 - 9-12 = Good execution with minor gaps
@@ -1026,55 +1016,6 @@ def score_transcript_v2(
         raise
 
 
-def check_fatal_parameters(
-    scoring_results: Dict[str, Any],
-    rubric: Dict[str, Any]
-) -> Tuple[bool, List[str]]:
-    """
-    Check fatal parameters. If any fatal parameter scores 0, the entire score should be 0.
-    
-    Fatal parameters (score 0 = fatal):
-    1. Introduction of brand (brand_intro)
-    2. No False Commitment (checked via project_knowledge_accuracy - wrong info indicates false commitment)
-    3. No Wrong Information (project_knowledge_accuracy)
-    4. Professional Behaviour (professional)
-    5. Avoid being Rude and Unprofessional (tone_voice_modulation)
-    
-    Returns:
-        Tuple of (is_fatal_failed, list of failed_fatal_params)
-    """
-    fatal_param_mapping = {
-        "brand_intro": "No introduction of brand",
-        "project_knowledge_accuracy": "Wrong Information / False Commitment",
-        "professional": "No Professional Behaviour",
-        "tone_voice_modulation": "Avoid being Rude and Unprofessional"
-    }
-    
-    failed_fatal_params = []
-    
-    for param_id, param_description in fatal_param_mapping.items():
-        result = scoring_results.get(param_id, {})
-        param_score = result.get('score', 0)
-        
-        # Handle NA scoring (NA = -1 awards full points, so not fatal)
-        if param_score == -1:
-            continue
-        
-        # Check if score is 0 (fatal)
-        if param_score == 0:
-            failed_fatal_params.append(f"{param_description} ({param_id})")
-            logger.warning(f"FATAL PARAMETER FAILED: {param_description} ({param_id}) scored 0")
-    
-    is_fatal = len(failed_fatal_params) > 0
-    
-    if is_fatal:
-        logger.error(f"FATAL PARAMETERS FAILED - Score will be set to 0. Failed parameters: {', '.join(failed_fatal_params)}")
-    else:
-        logger.info("All fatal parameters passed - normal scoring will proceed")
-    
-    return is_fatal, failed_fatal_params
-
-
 def compile_final_report(
     scoring_results: Dict[str, Any],
     rubric: Dict[str, Any],
@@ -1083,22 +1024,7 @@ def compile_final_report(
 ) -> Dict[str, Any]:
     """
     Compile final scoring report with summary and detailed breakdowns.
-    Checks fatal parameters first - if any fatal parameter scores 0, total score is set to 0.
     """
-    # Define fatal parameters that gate the score but don't contribute to it
-    fatal_param_ids = {
-        "brand_intro",
-        "project_knowledge_accuracy", 
-        "professional",
-        "tone_voice_modulation"
-    }
-    
-    # Check fatal parameters first
-    is_fatal_failed, failed_fatal_params = check_fatal_parameters(scoring_results, rubric)
-    
-    # Total possible is always the rubric total (100)
-    # Fatal parameters are evaluated but don't contribute to the score calculation
-    # However, total_possible remains 100 for display purposes
     total_possible = rubric.get('total_points', 100)
     
     total_awarded = 0
@@ -1112,7 +1038,6 @@ def compile_final_report(
         cat_name = category.get('name')
         # Category max from rubric (includes all parameters)
         cat_max = category.get('max_points', 0)
-        # Category awarded excludes fatal parameters from calculation
         cat_awarded = 0
         cat_details = []
         
@@ -1120,7 +1045,6 @@ def compile_final_report(
             param_id = sub_param.get('id')
             param_name = sub_param.get('name')
             param_max = sub_param.get('max_points', 0)
-            is_fatal = param_id in fatal_param_ids
             
             # Get scoring result
             result = scoring_results.get(param_id, {})
@@ -1143,11 +1067,8 @@ def compile_final_report(
                 logger.warning(f"Score for {param_id} was above max ({param_score} > {param_max}), setting to {param_max}")
                 param_score = param_max
             
-            # Only add to category and total if NOT a fatal parameter
-            # Fatal parameters are evaluated but don't contribute to score calculation
-            if not is_fatal:
-                cat_awarded += param_score
-                total_awarded += param_score
+            cat_awarded += param_score
+            total_awarded += param_score
             
             param_detail = {
                 "id": param_id,
@@ -1160,8 +1081,7 @@ def compile_final_report(
                 "evidence": evidence,
                 "validation_notes": validation_notes,
                 "response": "V2",  # Indicator for V2 scoring
-                "is_na": is_na,  # Indicator for NA (Not Applicable) scoring
-                "is_fatal": is_fatal  # Indicator that this is a fatal parameter (gates score but doesn't contribute)
+                "is_na": is_na  # Indicator for NA (Not Applicable) scoring
             }
             
             cat_details.append(param_detail)
@@ -1175,19 +1095,8 @@ def compile_final_report(
             "parameters": cat_details
         }
     
-    # If any fatal parameter failed, set total score to 0
-    if is_fatal_failed:
-        logger.warning(f"FATAL PARAMETER CHECK: Setting total score to 0 due to failed fatal parameters: {', '.join(failed_fatal_params)}")
-        total_awarded = 0
-        # Note: We still keep all the parameter scores in detailed_scores for reference
-        # Only the total_score and percentage are set to 0
-    
     percentage = round((total_awarded / total_possible * 100), 2) if total_possible > 0 else 0
-    
-    if is_fatal_failed:
-        logger.info(f"Scoring complete (FATAL FAILED): {total_awarded}/{total_possible} ({percentage}%) - Failed fatal params: {', '.join(failed_fatal_params)}")
-    else:
-        logger.info(f"Scoring complete: {total_awarded}/{total_possible} ({percentage}%)")
+    logger.info(f"Scoring complete: {total_awarded}/{total_possible} ({percentage}%)")
     
     # Return format compatible with existing UI
     metadata = {
@@ -1198,31 +1107,15 @@ def compile_final_report(
         "version": "2.0"
     }
     
-    # Add fatal parameter information to metadata
-    if is_fatal_failed:
-        metadata["fatal_parameter_failed"] = True
-        metadata["failed_fatal_parameters"] = failed_fatal_params
-        # Create a user-friendly fatal error reason message
-        fatal_reason = f"Score set to 0 due to FATAL parameter failure(s): {', '.join(failed_fatal_params)}"
-        metadata["fatal_error_reason"] = fatal_reason
-    else:
-        metadata["fatal_parameter_failed"] = False
-        metadata["fatal_error_reason"] = None
-    
-    # Build return object with fatal error information at top level for easy access
     result = {
         "rubric_title": rubric.get('title', 'Empire Pre-Sales Call Quality Audit'),
         "total_points": total_possible,
         "total_score": total_awarded,
         "percentage": percentage,
         "criteria_scores": detailed_scores,  # UI expects this - includes all parameter scores for reference
+        "category_scores": category_scores,  # Main parameters (categories) with their sub-parameters
         "metadata": metadata
     }
-    
-    # Add fatal error reason at top level for easy UI access
-    if is_fatal_failed:
-        result["fatal_error_reason"] = metadata["fatal_error_reason"]
-        result["failed_fatal_parameters"] = failed_fatal_params
     
     return result
 

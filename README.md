@@ -155,10 +155,12 @@ InPerson-ReviewSys/
 │   ├── scoring.py               # V1 scoring system
 │   ├── scoring_v2.py            # V2 granular scoring system
 │   ├── reporting.py             # Report generation
+│   ├── ppt_generation.py        # PPTX template rendering
 │   ├── schemas.py               # Pydantic models
 │   ├── empire_rubric.yaml       # V1 rubric (Empire)
 │   ├── empire_rubric_v2.yaml    # V2 rubric (Empire)
-│   └── gsquare_pointing.yaml    # GSquare rubric
+│   ├── gsquare_pointing.yaml    # GSquare rubric
+│   └── ppt_templates/           # PPT template JSONs and assets
 ├── ui/                          # React frontend
 │   ├── src/
 │   │   ├── App.js               # Main application component
@@ -224,6 +226,20 @@ Each rubric defines:
 - Generate comprehensive review report
 - Input: `{ transcript_data, score_data }`
 - Returns: Formatted report with recommendations
+
+### PPT Export
+
+**GET `/ppt-templates`**
+- List available PPT templates
+- Returns: `{ templates: [{ id, name, description, file }] }`
+
+**POST `/generate-ppt`**
+- Generate a PPTX deck from a template and data payload
+- Input: `{ template_id, data, mode? }`
+- Returns: PPTX file (download)
+
+Templates live in `api/ppt_templates/` and define background images plus editable text boxes via JSON. 
+You can add new templates by creating a new JSON file and updating `manifest.json`.
 
 ### Root
 
