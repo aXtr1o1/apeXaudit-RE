@@ -164,8 +164,8 @@ async def stream_transcribe_audio(
     async with websockets.connect(
         SONIOX_WS_URL,
         close_timeout=10,
-        ping_interval=None,
-        ping_timeout=None,
+        ping_interval=20,
+        ping_timeout=20,
     ) as ws:
         # Send config as first text message
         await ws.send(json.dumps(config))
@@ -173,6 +173,7 @@ async def stream_transcribe_audio(
         async def send_audio():
             nonlocal receive_error
             try:
+                chunks_sent = 0
                 with open(audio_file_path, "rb") as f:
                     while True:
                         if receive_error:
@@ -181,12 +182,18 @@ async def stream_transcribe_audio(
                         if not chunk:
                             break
                         await ws.send(chunk)
-                        # Light pacing to avoid overwhelming the socket buffer and server
-                        # 0.01s per 3.8KB is ~380KB/s, still much faster than real-time (32KB/s)
-                        await asyncio.sleep(0.01)
+                        chunks_sent += 1
+                        if chunks_sent % 100 == 0:
+                            logger.info(f"Streaming audio: sent {chunks_sent} chunks...")
+                        
+                        # Safer pacing: 3840 bytes is ~0.12s of 16kHz mono audio.
+                        # Sleeping 0.05s sends at ~2.4x real-time.
+                        # This avoids overwhelming the server-side RT buffer.
+                        await asyncio.sleep(0.05)
                 
                 # Empty string signals end-of-audio
                 if not receive_error:
+                    logger.info("Audio stream sending complete. Sending end-of-audio signal.")
                     await ws.send("")
             except Exception as e:
                 if not receive_error:
@@ -217,6 +224,7 @@ async def stream_transcribe_audio(
                         )
 
                     if data.get("finished"):
+                        logger.info("Soniox WebSocket received finished signal.")
                         break
 
                     tokens = data.get("tokens") or []
@@ -225,9 +233,6 @@ async def stream_transcribe_audio(
                             {**t, "text": _token_display_text(t.get("text", ""))}
                             for t in tokens
                         ]
-                        # We use a queue or direct return here if this were a simple generator,
-                        # but since we are yielding in a loop, we'll need to handle it.
-                        # For now, we'll collect them and handle the yield outside or via a queue.
                         yield_queue.put_nowait({"event": "token", "tokens": cleaned})
                         
                         for t in tokens:
@@ -247,18 +252,16 @@ async def stream_transcribe_audio(
         while True:
             # Check for errors from tasks
             if receive_error:
-                # Cancel other tasks
                 send_task.cancel()
                 recv_task.cancel()
-                raise receive_error if isinstance(receive_error, ValueError) else ValueError(f"Transcription error: {receive_error}")
+                # Wrap in ValueError to ensure it's caught correctly up the chain
+                raise ValueError(f"Transcription stream error: {receive_error}")
 
             # Get next yielded item or check if done
             try:
-                # Wait for next item from the receive task
                 item = await asyncio.wait_for(yield_queue.get(), timeout=0.1)
                 yield item
             except asyncio.TimeoutError:
-                # If both tasks are finished and queue is empty, we are done
                 if send_task.done() and recv_task.done() and yield_queue.empty():
                     break
                 continue
