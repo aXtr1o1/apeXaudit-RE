@@ -17,7 +17,6 @@ from fastapi.exceptions import RequestValidationError
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
-from .scoring import score_transcript
 from .reporting import generate_report
 
 # Configure logging
@@ -282,13 +281,9 @@ async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     logger.info(f"Received score transcript request (version: {version})")
     
     try:
-        if version == "v2":
-            # Use V2 scoring system
-            from .scoring_v2 import score_transcript_main
-            score_result = score_transcript_main(transcript_data)
-        else:
-            # Use V1 scoring system (default)
-            score_result = score_transcript(transcript_data)
+        # Use V2 scoring system (default)
+        from .scoring_v2 import score_transcript_main
+        score_result = score_transcript_main(transcript_data)
         
         return JSONResponse(content=score_result)
     except ValueError as e:

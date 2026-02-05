@@ -159,69 +159,111 @@ async def stream_transcribe_audio(
 
     all_final_tokens: List[Dict[str, Any]] = []
     full_text_parts: List[str] = []
+    receive_error: Optional[Exception] = None
 
-    try:
-        # Disable client ping to avoid "keepalive ping timeout" during long server processing (Soniox may not respond to pings)
-        async with websockets.connect(
-            SONIOX_WS_URL,
-            close_timeout=10,
-            ping_interval=None,
-            ping_timeout=None,
-        ) as ws:
-            # Send config as first text message
-            await ws.send(json.dumps(config))
+    async with websockets.connect(
+        SONIOX_WS_URL,
+        close_timeout=10,
+        ping_interval=None,
+        ping_timeout=None,
+    ) as ws:
+        # Send config as first text message
+        await ws.send(json.dumps(config))
 
-            # Stream file in chunks (binary), same chunk size as Soniox example
-            with open(audio_file_path, "rb") as f:
+        async def send_audio():
+            nonlocal receive_error
+            try:
+                with open(audio_file_path, "rb") as f:
+                    while True:
+                        if receive_error:
+                            break
+                        chunk = f.read(STREAM_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        await ws.send(chunk)
+                        # Light pacing to avoid overwhelming the socket buffer and server
+                        # 0.01s per 3.8KB is ~380KB/s, still much faster than real-time (32KB/s)
+                        await asyncio.sleep(0.01)
+                
+                # Empty string signals end-of-audio
+                if not receive_error:
+                    await ws.send("")
+            except Exception as e:
+                if not receive_error:
+                    receive_error = e
+                logger.error(f"Error sending audio: {e}")
+
+        async def receive_responses():
+            nonlocal receive_error
+            try:
                 while True:
-                    chunk = f.read(STREAM_CHUNK_SIZE)
-                    if not chunk:
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=300)
+                    except asyncio.TimeoutError:
+                        logger.warning("Soniox WebSocket recv timeout")
                         break
-                    await ws.send(chunk)
 
-            # Empty string signals end-of-audio to the server (per Soniox WebSocket API)
-            await ws.send("")
+                    if isinstance(msg, bytes):
+                        continue
 
-            # Read responses and yield token events
-            while True:
-                try:
-                    msg = await asyncio.wait_for(ws.recv(), timeout=300)
-                except asyncio.TimeoutError:
-                    logger.warning("Soniox WebSocket recv timeout")
+                    try:
+                        data = json.loads(msg)
+                    except json.JSONDecodeError:
+                        continue
+
+                    if data.get("error_code") or data.get("error_message"):
+                        raise ValueError(
+                            f"Soniox WebSocket error: {data.get('error_message', data)}"
+                        )
+
+                    if data.get("finished"):
+                        break
+
+                    tokens = data.get("tokens") or []
+                    if tokens:
+                        cleaned = [
+                            {**t, "text": _token_display_text(t.get("text", ""))}
+                            for t in tokens
+                        ]
+                        # We use a queue or direct return here if this were a simple generator,
+                        # but since we are yielding in a loop, we'll need to handle it.
+                        # For now, we'll collect them and handle the yield outside or via a queue.
+                        yield_queue.put_nowait({"event": "token", "tokens": cleaned})
+                        
+                        for t in tokens:
+                            if t.get("is_final") and t.get("text"):
+                                all_final_tokens.append({**t, "text": _token_display_text(t["text"])})
+                                full_text_parts.append(_token_display_text(t["text"]))
+            except Exception as e:
+                receive_error = e
+                logger.error(f"Error receiving responses: {e}")
+
+        yield_queue = asyncio.Queue()
+        
+        # Start both tasks
+        send_task = asyncio.create_task(send_audio())
+        recv_task = asyncio.create_task(receive_responses())
+
+        while True:
+            # Check for errors from tasks
+            if receive_error:
+                # Cancel other tasks
+                send_task.cancel()
+                recv_task.cancel()
+                raise receive_error if isinstance(receive_error, ValueError) else ValueError(f"Transcription error: {receive_error}")
+
+            # Get next yielded item or check if done
+            try:
+                # Wait for next item from the receive task
+                item = await asyncio.wait_for(yield_queue.get(), timeout=0.1)
+                yield item
+            except asyncio.TimeoutError:
+                # If both tasks are finished and queue is empty, we are done
+                if send_task.done() and recv_task.done() and yield_queue.empty():
                     break
+                continue
 
-                if isinstance(msg, bytes):
-                    continue
-
-                try:
-                    data = json.loads(msg)
-                except json.JSONDecodeError:
-                    continue
-
-                if data.get("error_code") or data.get("error_message"):
-                    raise ValueError(
-                        f"Soniox WebSocket error: {data.get('error_message', data)}"
-                    )
-
-                if data.get("finished"):
-                    break
-
-                tokens = data.get("tokens") or []
-                if tokens:
-                    # Yield for live UI: send tokens with display-cleaned text (no <end>)
-                    cleaned = [
-                        {**t, "text": _token_display_text(t.get("text", ""))}
-                        for t in tokens
-                    ]
-                    yield {"event": "token", "tokens": cleaned}
-                    for t in tokens:
-                        if t.get("is_final") and t.get("text"):
-                            all_final_tokens.append({**t, "text": _token_display_text(t["text"])})
-                            full_text_parts.append(_token_display_text(t["text"]))
-
-    except websockets.exceptions.WebSocketException as e:
-        logger.error(f"Soniox WebSocket error: {e}")
-        raise ValueError(f"Transcription stream error: {e}")
+    # Build final transcript...
 
     # Build final transcript directly from Soniox token text (no extra separators),
     # so we don't accidentally insert spaces inside English or Tamil words.
