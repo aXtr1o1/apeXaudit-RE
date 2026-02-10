@@ -12,6 +12,8 @@ fuel-docs/**/*_faq_data.json
 fuel-docs/**/~$*
 *.tmp
 .tmp_audio/
+package-lock.json
+__pycache__/
 
 # Backup files
 *.bak
