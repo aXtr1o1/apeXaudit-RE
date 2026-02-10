@@ -1224,35 +1224,86 @@ export default function App() {
                           <span className="w-2 h-2 bg-white/30" />
                         </div>
                       </div>
-                      <div className="flex items-end gap-1 h-20">
-                        {(
-                          engagementCurve?.sentiment_trace ||
-                          scoringData?.engagement_curve?.sentiment_trace || 
-                          [30, 45, 60, 50, 85, 95, 80, 70, 90, 100]
-                        ).map((h, i) => (
-                          <div
-                            key={i}
-                            className="flex-1 bg-white transition-all hover:opacity-100 opacity-80"
-                            style={{ height: `${h}%` }}
-                          />
-                        ))}
-                      </div>
-                      <div className="flex justify-between mt-4 text-[7px] font-black text-white/40 uppercase tracking-[0.2em]">
-                        {(
-                          engagementCurve?.time_labels ||
-                          scoringData?.engagement_curve?.time_labels || 
-                          ['Start', 'Mid', 'Close']
-                        ).map((label, i) => (
-                          <span key={i}>{label}</span>
-                        ))}
-                      </div>
+                      {(() => {
+                        const trace = engagementCurve?.sentiment_trace ||
+                          scoringData?.engagement_curve?.sentiment_trace || [];
+                        const labels = engagementCurve?.time_labels ||
+                          scoringData?.engagement_curve?.time_labels || [];
+                        if (trace.length === 0) {
+                          return (
+                            <div className="h-32 flex items-center justify-center text-white/40 text-[9px] font-black uppercase tracking-wider">
+                              Awaiting analysis
+                            </div>
+                          );
+                        }
+                        const W = 400, H = 100, padX = 0, padY = 8;
+                        const points = trace.map((v, i) => ({
+                          x: padX + (i / Math.max(trace.length - 1, 1)) * (W - 2 * padX),
+                          y: padY + ((100 - v) / 100) * (H - 2 * padY),
+                        }));
+                        // Build smooth cubic bezier path
+                        let d = `M${points[0].x},${points[0].y}`;
+                        for (let i = 0; i < points.length - 1; i++) {
+                          const p0 = points[Math.max(i - 1, 0)];
+                          const p1 = points[i];
+                          const p2 = points[i + 1];
+                          const p3 = points[Math.min(i + 2, points.length - 1)];
+                          const tension = 0.3;
+                          const cp1x = p1.x + (p2.x - p0.x) * tension;
+                          const cp1y = p1.y + (p2.y - p0.y) * tension;
+                          const cp2x = p2.x - (p3.x - p1.x) * tension;
+                          const cp2y = p2.y - (p3.y - p1.y) * tension;
+                          d += ` C${cp1x},${cp1y} ${cp2x},${cp2y} ${p2.x},${p2.y}`;
+                        }
+                        const fillD = d + ` L${points[points.length - 1].x},${H} L${points[0].x},${H} Z`;
+                        // Show subset of labels to avoid clutter
+                        const labelIndices = labels.length <= 5
+                          ? labels.map((_, i) => i)
+                          : [0, Math.floor(labels.length / 4), Math.floor(labels.length / 2), Math.floor(3 * labels.length / 4), labels.length - 1];
+                        return (
+                          <div>
+                            <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-28" preserveAspectRatio="none">
+                              <defs>
+                                <linearGradient id="engGrad" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="0%" stopColor="white" stopOpacity="0.35" />
+                                  <stop offset="100%" stopColor="white" stopOpacity="0.02" />
+                                </linearGradient>
+                              </defs>
+                              {/* Grid lines */}
+                              {[25, 50, 75].map((pct) => {
+                                const gy = padY + ((100 - pct) / 100) * (H - 2 * padY);
+                                return <line key={pct} x1={0} y1={gy} x2={W} y2={gy} stroke="rgba(255,255,255,0.08)" strokeWidth="0.5" />;
+                              })}
+                              {/* Fill area */}
+                              <path d={fillD} fill="url(#engGrad)" />
+                              {/* Line */}
+                              <path d={d} fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                                style={{ vectorEffect: 'non-scaling-stroke' }} />
+                              {/* Dots */}
+                              {points.map((p, i) => (
+                                <g key={i}>
+                                  <circle cx={p.x} cy={p.y} r="4" fill="black" stroke="white" strokeWidth="1.5"
+                                    style={{ vectorEffect: 'non-scaling-stroke' }} opacity="0" className="hover:opacity-100 transition-opacity" />
+                                  <circle cx={p.x} cy={p.y} r="2.5" fill="white" opacity="0.6"
+                                    style={{ vectorEffect: 'non-scaling-stroke' }} />
+                                </g>
+                              ))}
+                            </svg>
+                            <div className="flex justify-between mt-2 text-[7px] font-black text-white/40 uppercase tracking-[0.2em]">
+                              {labelIndices.map((idx) => (
+                                <span key={idx}>{labels[idx] || ''}</span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center justify-between pt-4 border-t-2 border-black/10">
                       <span className="text-[#4D4D4D] text-[8px] font-black uppercase tracking-[0.15em]">
                         Core Sentiment
                       </span>
                       <span className="bg-black text-white px-3 py-1.5 text-[8px] font-black border border-black uppercase tracking-wider">
-                        {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'STABLE / POSITIVE'}
+                        {engagementCurve?.core_sentiment || scoringData?.engagement_curve?.core_sentiment || 'N/A'}
                       </span>
                     </div>
                   </div>

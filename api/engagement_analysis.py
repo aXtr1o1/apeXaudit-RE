@@ -8,7 +8,7 @@ Generates sentiment trace data for visualization in the UI.
 import logging
 from typing import Dict, Any, List, Optional
 from openai import OpenAI
-from .config import OPENAI_API_KEY
+from .config import OPENAI_API_KEY, AZURE_ENDPOINT, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ def _analyze_with_segments(
     
     return {
         "sentiment_trace": sentiment_values,
-        "time_labels": ["Start", "Mid", "Close"],
+        "time_labels": _generate_time_labels(total_duration, num_points),
         "core_sentiment": core_sentiment,
         "engagement_summary": engagement_summary,
         "num_points": num_points
@@ -147,9 +147,12 @@ def _analyze_without_segments(transcript: str, num_points: int) -> Dict[str, Any
     # Generate summary
     engagement_summary = _generate_engagement_summary(sentiment_values, transcript)
     
+    # Estimate total duration from word count (~150 words per minute)
+    estimated_duration = len(transcript.split()) / 150.0 * 60.0
+
     return {
         "sentiment_trace": sentiment_values,
-        "time_labels": ["Start", "Mid", "Close"],
+        "time_labels": _generate_time_labels(estimated_duration, num_points),
         "core_sentiment": core_sentiment,
         "engagement_summary": engagement_summary,
         "num_points": num_points
@@ -288,6 +291,19 @@ def _generate_engagement_summary(sentiment_values: List[int], transcript: str) -
     return f"The interaction showed a {pattern} engagement pattern with {quality} overall sentiment. The agent demonstrated effective communication throughout the call."
 
 
+def _generate_time_labels(total_duration: float, num_points: int) -> List[str]:
+    """Generate MM:SS time labels spread across the audio duration."""
+    if total_duration <= 0 or num_points <= 0:
+        return ["0:00"]
+    labels = []
+    for i in range(num_points):
+        seconds = (i / max(num_points - 1, 1)) * total_duration
+        minutes = int(seconds // 60)
+        secs = int(seconds % 60)
+        labels.append(f"{minutes}:{secs:02d}")
+    return labels
+
+
 def _generate_default_engagement_curve(num_points: int) -> Dict[str, Any]:
     """Generate a default engagement curve when analysis fails."""
     # Generate a simple curve that starts low, peaks in middle, ends high
@@ -305,9 +321,9 @@ def _generate_default_engagement_curve(num_points: int) -> Dict[str, Any]:
     
     return {
         "sentiment_trace": sentiment_values,
-        "time_labels": ["Start", "Mid", "Close"],
+        "time_labels": _generate_time_labels(0, num_points),
         "core_sentiment": "STABLE / POSITIVE",
-        "engagement_summary": "The interaction was highly structured. The agent demonstrated superior speed in identifying a system-level migration error.",
+        "engagement_summary": "Engagement data is not available.",
         "num_points": num_points
     }
 

@@ -17,7 +17,6 @@ from fastapi.exceptions import RequestValidationError
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
-from .scoring import score_transcript
 from .reporting import generate_report
 
 # Configure logging

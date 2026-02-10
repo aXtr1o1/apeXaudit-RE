@@ -1187,13 +1187,23 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
         logger.info("Engagement curve analysis complete")
     except Exception as e:
         logger.warning(f"Error generating engagement curve: {str(e)}")
-        # Add default engagement curve
+        # Add default engagement curve with dynamic time labels from segments
+        total_dur = 0
+        if speaker_segments:
+            last_seg = speaker_segments[-1]
+            total_dur = last_seg.get('end_time', 0) or 0
+        num_pts = 10
+        time_labels = []
+        for i in range(num_pts):
+            sec = (i / max(num_pts - 1, 1)) * total_dur
+            m, s = int(sec // 60), int(sec % 60)
+            time_labels.append(f"{m}:{s:02d}")
         final_report["engagement_curve"] = {
             "sentiment_trace": [30, 45, 60, 50, 85, 95, 80, 70, 90, 100],
-            "time_labels": ["Start", "Mid", "Close"],
+            "time_labels": time_labels if total_dur > 0 else ["0:00"],
             "core_sentiment": "STABLE / POSITIVE",
-            "engagement_summary": "The interaction was highly structured. The agent demonstrated superior speed in identifying a system-level migration error.",
-            "num_points": 10
+            "engagement_summary": "Engagement data is not available.",
+            "num_points": num_pts
         }
     
     return final_report
