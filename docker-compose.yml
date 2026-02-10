@@ -1,0 +1,84 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: apexaudit-backend
+    ports:
+      - "8000:8000"
+    environment:
+      # Load from .env file
+      - SONIOX_API_KEY=${SONIOX_API_KEY}
+      - SONIOX_API_BASE_URL=${SONIOX_API_BASE_URL:-https://api.soniox.com}
+      - SONIOX_MODEL_ID=${SONIOX_MODEL_ID:-stt-async-v3}
+      - SONIOX_WS_URL=${SONIOX_WS_URL:-wss://stt-rt.soniox.com/transcribe-websocket}
+      - SONIOX_RT_MODEL=${SONIOX_RT_MODEL:-stt-rt-v3}
+      - AZURE_KEY=${AZURE_KEY}
+      - AZURE_ENDPOINT=${AZURE_ENDPOINT}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - SAGEMAKER_SER_ENDPOINT_NAME=${SAGEMAKER_SER_ENDPOINT_NAME}
+      - SAGEMAKER_SER_BUCKET=${SAGEMAKER_SER_BUCKET}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+    volumes:
+      # Mount fuel-docs as read-only
+      - ./fuel-docs:/app/fuel-docs:ro
+      # Named volume for temporary audio files
+      - audio_temp:/app/.tmp_audio
+    networks:
+      - apexaudit-network
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: apexaudit-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - apexaudit-network
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1/health || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+networks:
+  apexaudit-network:
+    driver: bridge
+
+volumes:
+  audio_temp:
+    driver: local
