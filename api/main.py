@@ -7,143 +7,383 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from .call_analysis_pipeline import run_full_pipeline
+from .database import extract_agent_name, save_full_pipeline_result
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
-from .reporting import generate_report
 
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[logging.StreamHandler()]
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Audio Transcription and Review API")
 
-# Add CORS middleware
+# CORS — allow all origins in development
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify allowed origins
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Error handlers
+# ─────────────────────────────────────────────────────────────────────────────
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Handle request validation errors with better logging."""
-    logger.error(f"Request validation error: {exc.errors()}")
-    logger.error(f"Request headers: {dict(request.headers)}")
-    logger.error(f"Request content type: {request.headers.get('content-type', 'Not set')}")
+    logger.error("Request validation error: %s", exc.errors())
+    logger.error("Request content type: %s", request.headers.get("content-type", "Not set"))
     return JSONResponse(
         status_code=400,
-        content={"detail": str(exc), "errors": exc.errors()}
+        content={"detail": str(exc), "errors": exc.errors()},
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Root
+# ─────────────────────────────────────────────────────────────────────────────
+
 @app.get("/")
 async def root():
-    """Root endpoint."""
+    """Lists all available endpoints."""
     return {
         "message": "Audio Transcription and Review API",
         "version": "1.0.0",
         "endpoints": {
-            "transcribe": "/transcribe-audio",
-            "transcribe_stream": "/transcribe-audio-stream",
+            "transcribe":              "/transcribe-audio",
+            "transcribe_stream":       "/transcribe-audio-stream",
+            "analyze_call":            "/analyze-call",
             "report_and_score_stream": "/report-and-score-stream",
-            "score": "/score-transcript",
-            "report": "/generate-report"
-        }
+            "score":                   "/score-transcript",
+        },
     }
 
 
-def _sse_message(event: str, data: Dict[str, Any]) -> str:
-    """Format one SSE message (event + data line)."""
-    payload = json.dumps(data, ensure_ascii=False)
-    return f"event: {event}\ndata: {payload}\n\n"
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
 
+def _sse_message(event: str, data: Dict[str, Any]) -> str:
+    """Format one SSE frame."""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _tmp_path(filename: str) -> Path:
+    """Return a path inside .tmp_audio/, creating the directory if needed."""
+    tmp = Path(".tmp_audio")
+    tmp.mkdir(parents=True, exist_ok=True)
+    return tmp / filename
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 1 — Transcription only (sync)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.post("/transcribe-audio")
+async def transcribe_audio_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """
+    Transcribe an audio file via Soniox.
+    Returns the full transcript text plus speaker-wise segments with timestamps.
+    No scoring or analysis — transcription only.
+    """
+    logger.info("Transcribe request — content-type: %s", request.headers.get("content-type"))
+
+    filename   = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
+    audio_path = _tmp_path(filename)
+
+    try:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        audio_path.write_bytes(content)
+        logger.info("Saved %d bytes → %s", len(content), audio_path)
+
+        result = await transcribe_audio(audio_path)
+        logger.info(
+            "Transcription done — %d segments",
+            len(result.get("speaker_segments", [])),
+        )
+        return JSONResponse(content=result)
+
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Transcription error for %s", filename)
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        if audio_path.exists():
+            audio_path.unlink()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 2 — Transcription only (streaming SSE)
+# ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/transcribe-audio-stream")
 async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
     """
-    Streaming transcription only. Upload audio → transcription starts automatically.
-    Returns SSE: transcript_token (live), transcript_complete (final transcript + segments).
-    """
-    filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
-    logger.info(f"Transcribe stream request for file: {filename}")
+    Streaming transcription via Soniox WebSocket.
 
-    if file is None:
-        raise HTTPException(status_code=400, detail="No file provided")
+    SSE events:
+        transcript_token    → live token as Soniox recognises it
+        transcript_complete → final transcript + all segments
+        error               → something went wrong
+    """
+    filename   = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
+    audio_path = _tmp_path(filename)
 
     content = await file.read()
     if not content:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty")
-
-    tmp_dir = Path(".tmp_audio")
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    audio_path = tmp_dir / filename
-    with open(audio_path, "wb") as f:
-        f.write(content)
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    audio_path.write_bytes(content)
 
     async def event_generator():
         try:
             async for ev in stream_transcribe_audio(audio_path):
                 event_type = ev.get("event", "transcript_complete")
-                # UI expects transcript_token (not "token") for live updates
                 if event_type == "token":
                     event_type = "transcript_token"
                 yield _sse_message(event_type, ev)
-        except Exception as e:
+        except Exception as exc:
             logger.exception("Transcribe stream error")
-            yield _sse_message("error", {"message": str(e)})
+            yield _sse_message("error", {"message": str(exc)})
         finally:
-            try:
-                if audio_path.exists():
-                    audio_path.unlink()
-            except Exception:
-                pass
+            if audio_path.exists():
+                audio_path.unlink()
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 3 — Full pipeline (sync)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.post("/analyze-call")
+async def analyze_call_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """
+    Full call analysis pipeline — single blocking response.
+
+    Flow:
+        1. Transcribe via Soniox → speaker segments + timestamps
+        2. run_full_pipeline():
+               - fetch emotions per segment via SageMaker (integration.py)
+               - align emotions to segments by timestamp overlap
+               - tag segments: start / mid / close
+               - OpenAI analysis: soft skills + stage summaries +
+                 failure moments + emotional insights
+               - compute agent score (per-skill + weighted overall)
+               - build final report
+        3. score_transcript_main() → granular rubric scoring + engagement curve
+        4. generate_report() → qualitative summaries for PDF/Excel export
+        5. classify_lead() → HOT / WARM / COLD lead classification
+        6. Extract agent name → get or create agent in DB
+        7. Save all results to Supabase
+        8. Return full result
+    """
+    filename   = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
+    audio_path = _tmp_path(filename)
+    logger.info("Analyze call — file: %s", filename)
+
+    try:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        audio_path.write_bytes(content)
+        logger.info("Saved %d bytes → %s", len(content), audio_path)
+
+        # ── Step 1: Transcription ──────────────────────────────────────────
+        transcription_result = await transcribe_audio(audio_path)
+        segments             = transcription_result.get("speaker_segments", [])
+        transcription_text   = transcription_result.get("transcription", "")
+        duration             = transcription_result.get("duration", 0.0)
+
+        if not segments:
+            raise HTTPException(
+                status_code=422,
+                detail="Transcription returned no segments — cannot run analysis.",
+            )
+        logger.info("Transcription done — %d segments", len(segments))
+
+        # ── Step 2: Full pipeline (emotion + stage + OpenAI) ──────────────
+        result = await asyncio.to_thread(run_full_pipeline, segments, audio_path)
+        logger.info(
+            "Pipeline done — score: %d/100 (%s)",
+            result["report"]["agent_score"]["overall_score"],
+            result["report"]["agent_score"]["overall_grade"],
+        )
+
+        # ── Step 3: Granular rubric scoring + engagement curve ─────────────
+        score_data: Optional[Dict[str, Any]] = None
+        try:
+            from .scoring_v2 import score_transcript_main
+            logger.info("Running rubric scoring (v2)...")
+            score_data = await asyncio.to_thread(
+                score_transcript_main,
+                {
+                    "transcription":    transcription_text,
+                    "speaker_segments": segments,
+                },
+            )
+            result["score_data"] = score_data
+            logger.info(
+                "Rubric scoring done — %s/%s (%.1f%%)",
+                score_data.get("total_score"),
+                score_data.get("total_points"),
+                score_data.get("percentage", 0),
+            )
+        except Exception as score_exc:
+            logger.warning("Rubric scoring failed (non-fatal): %s", score_exc)
+
+        # ── Step 4: Qualitative report (summaries for PDF/Excel export) ────
+        try:
+            from .reporting import generate_report
+            logger.info("Generating qualitative report...")
+            transcript_data = {
+                "transcription":    transcription_text,
+                "speaker_segments": segments,
+            }
+            qualitative_report = await asyncio.to_thread(
+                generate_report,
+                transcript_data,
+                score_data or result["report"],
+            )
+            result["qualitative_report"] = qualitative_report
+            logger.info("Qualitative report generated successfully.")
+        except Exception as report_exc:
+            logger.warning("Qualitative report generation failed (non-fatal): %s", report_exc)
+            result["qualitative_report"] = None
+
+        # ── Step 5: Lead heat classification ──────────────────────────────
+        try:
+            from .lead_classification import classify_lead
+            logger.info("Classifying lead...")
+            lead_classification = classify_lead(
+                pipeline_result=result,
+                score_data=score_data,
+                transcription=transcription_text,
+            )
+            result["lead_classification"] = lead_classification
+            logger.info(
+                "Lead classified: %s (score: %d/100)",
+                lead_classification["classification"],
+                lead_classification["score"],
+            )
+        except Exception as lead_exc:
+            logger.warning("Lead classification failed (non-fatal): %s", lead_exc)
+            result["lead_classification"] = None
+
+        # ── Step 6: Extract agent name ─────────────────────────────────────
+        agent_name: Optional[str] = extract_agent_name(transcription_text)
+        if agent_name:
+            logger.info("Agent name extracted: '%s'", agent_name)
+        else:
+            logger.info("Agent name could not be extracted — call saved without agent link.")
+
+        # ── Step 7: Save to Supabase ───────────────────────────────────────
+        call_id: Optional[str] = None
+        try:
+            call_id = await asyncio.to_thread(
+                save_full_pipeline_result,
+                filename,
+                duration,
+                transcription_text,
+                result,
+                agent_name,
+            )
+            logger.info("Saved to Supabase — call_id: %s", call_id)
+        except Exception as db_exc:
+            logger.error("Supabase save failed for %s: %s", filename, db_exc)
+            logger.error("Supabase error type: %s", type(db_exc).__name__)
+            logger.error("Supabase error detail: %s", str(db_exc))
+                # ── Step 8: Generate and upload PDF + Excel reports ───────────────
+        try:
+            from .export_report import generate_and_upload_reports
+            logger.info("Generating audit reports...")
+            report_urls = await asyncio.to_thread(
+                generate_and_upload_reports, call_id
+            )
+            result["pdf_url"]   = report_urls.get("pdf_url")
+            result["excel_url"] = report_urls.get("excel_url")
+            logger.info("Reports uploaded — PDF: %s", report_urls.get("pdf_url"))
+        except Exception as export_exc:
+            logger.warning("Report export failed (non-fatal): %s", export_exc)
+            result["pdf_url"]   = None
+            result["excel_url"] = None
+            
+        result["call_id"] = call_id
+        return JSONResponse(content=result)
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Error in /analyze-call for %s", filename)
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        if audio_path.exists():
+            audio_path.unlink()
+            logger.info("Cleaned up tmp file: %s", audio_path)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 4 — Report + score stream (existing flow)
+# ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/report-and-score-stream")
 async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
     """
-    Triggered by button: stream REPORT first (text-only), then run AI scoring.
-    Report streams as report_token, then report_complete. After that, scoring runs and score_complete is sent.
-    (Scoring is heavier; report can be generated from transcript-only and should feel instant/streamy.)
-    """
-    logger.info("Report and score stream request")
+    Takes an already-transcribed call and streams report + scoring.
 
+    Flow:
+        1. Stream report text token by token (report_token events)
+        2. Send report_complete with full summaries
+        3. Run scoring (blocking) → send score_complete
+
+    Expected input:
+    {
+        "transcription":    "Full transcript text...",
+        "speaker_segments": [...] (optional)
+    }
+    """
     transcription = transcript_data.get("transcription", "").strip()
     if not transcription:
-        raise HTTPException(status_code=400, detail="Transcript is empty")
+        raise HTTPException(status_code=400, detail="Transcript is empty.")
 
     async def event_generator():
         try:
-            from .scoring_v2 import score_transcript_main
             from .reporting import generate_report_stream
+            from .scoring_v2 import score_transcript_main
 
-            # 1) Stream report first (transcript-only)
-            report_complete_payload: Dict[str, Any] | None = None
+            # 1) Stream report first
+            report_complete_payload: Optional[Dict[str, Any]] = None
             for item in generate_report_stream(transcript_data, score_data=None):
                 if "chunk" in item:
                     yield _sse_message("report_token", item)
@@ -151,174 +391,86 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
                     report_complete_payload = item["complete"]
                     yield _sse_message("report_complete", report_complete_payload)
 
-            # 2) Run scoring (blocking) in thread after report
+            # 2) Run scoring in thread
             score_result = await asyncio.to_thread(
                 score_transcript_main,
                 {
-                    "transcription": transcript_data.get("transcription", ""),
+                    "transcription":    transcript_data.get("transcription", ""),
                     "speaker_segments": transcript_data.get("speaker_segments", []),
-                    "version": "v2",
+                    "version":          "v2",
                 },
             )
 
-            # Include agent_summary inside a logic trace for better transparency.
             agent_summary = (
                 (report_complete_payload or {})
                 .get("summaries", {})
                 .get("agent_summary")
             )
             score_result["logic_trace"] = {
-                "agent_summary": agent_summary,
-                "engagement_summary": (score_result.get("engagement_curve") or {}).get("engagement_summary"),
+                "agent_summary":      agent_summary,
+                "engagement_summary": (
+                    (score_result.get("engagement_curve") or {}).get("engagement_summary")
+                ),
             }
             yield _sse_message("score_complete", score_result)
-        except Exception as e:
+
+        except Exception as exc:
             logger.exception("Report and score stream error")
-            yield _sse_message("error", {"message": str(e)})
+            yield _sse_message("error", {"message": str(exc)})
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
 
-@app.post("/transcribe-audio")
-async def transcribe_audio_endpoint(
-    request: Request,
-    file: UploadFile = File(...)
-):
-    """
-    Transcribe audio file endpoint.
-    
-    Accepts an audio file and returns transcription with speaker-wise segments and timing.
-    """
-    # Log request details for debugging
-    logger.info(f"Request method: {request.method}")
-    logger.info(f"Request content-type: {request.headers.get('content-type', 'Not set')}")
-    
-    filename = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
-    logger.info(f"Received transcription request for file: {filename}")
-    logger.info(f"File content type: {file.content_type}")
-    logger.info(f"File size: {file.size if hasattr(file, 'size') else 'Unknown'}")
-    
-    # Validate file was received
-    if file is None:
-        logger.error("No file received in request")
-        raise HTTPException(status_code=400, detail="No file provided in request")
-    
-    # Create temporary directory for uploaded files
-    tmp_dir = Path(".tmp_audio")
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Save uploaded file temporarily - ensure safe filename
-    audio_path = tmp_dir / filename
-    
-    try:
-        # Read file content first
-        content = await file.read()
-        if not content:
-            logger.error("Uploaded file is empty")
-            raise HTTPException(status_code=400, detail="Uploaded file is empty")
-        
-        logger.info(f"Received file content: {len(content)} bytes")
-        
-        # Save uploaded file
-        with open(audio_path, "wb") as f:
-            f.write(content)
-        
-        logger.info(f"Saved uploaded file to: {audio_path} (size: {len(content)} bytes)")
-        
-        # Transcribe audio
-        transcription_result = await transcribe_audio(audio_path)
-        
-        logger.info(f"Transcription completed for {filename}")
-        logger.info(f"Found {len(transcription_result.get('speaker_segments', []))} speaker segments")
-        
-        # Return transcription response
-        return JSONResponse(content=transcription_result)
-        
-    except ValueError as e:
-        logger.error(f"Transcription error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error processing audio file {file.filename}: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error processing audio file: {str(e)}"
-        )
-    finally:
-        # Clean up temporary file
-        try:
-            if audio_path.exists():
-                audio_path.unlink()
-                logger.info(f"Cleaned up temporary file: {audio_path}")
-        except Exception as e:
-            logger.warning(f"Could not clean up temporary file: {e}")
-
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 5 — Score transcript only
+# ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/score-transcript")
 async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     """
-    Score transcript endpoint using OpenAI.
-    
-    Supports both V1 (binary yes/no/na) and V2 (granular 0-max scoring).
-    
+    Score a transcript against the rubric using OpenAI.
+
+    No audio required — works on already-transcribed text.
+
     Expected input:
     {
-        "transcription": "Full transcript text...",
+        "transcription":    "Full transcript text...",
         "speaker_segments": [...] (optional),
-        "version": "v1" or "v2" (optional, defaults to "v1")
+        "version":          "v2" (optional, defaults to v2)
     }
     """
     version = transcript_data.get("version", "v2").lower()
-    logger.info(f"Received score transcript request (version: {version})")
-    
+    logger.info("Score transcript request (version: %s)", version)
+
     try:
-        # Use V2 scoring system (default)
         from .scoring_v2 import score_transcript_main
-        score_result = score_transcript_main(transcript_data)
-        
-        return JSONResponse(content=score_result)
-    except ValueError as e:
-        logger.error(f"Validation error: {str(e)}")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error scoring transcript: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error scoring transcript: {str(e)}"
-        )
+        return JSONResponse(content=score_transcript_main(transcript_data))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("Scoring error: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
 
-
-@app.post("/generate-report")
-async def generate_report_endpoint(
-    transcript_data: Dict[str, Any],
-    score_data: Dict[str, Any]
-):
+@app.post("/export-report/{call_id}")
+async def export_report_endpoint(call_id: str):
     """
-    Generate report endpoint (dummy - to be implemented later).
-    
-    Accepts transcript and score data and returns a report.
+    Generate PDF + Excel audit pack for a call and upload to Supabase Storage.
+    Returns download URLs. Frontend shows these as download buttons.
     """
-    logger.info("Received generate report request")
-    
     try:
-        report_result = generate_report(transcript_data, score_data)
-        return JSONResponse(content=report_result)
-    except Exception as e:
-        logger.error(f"Error generating report: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error generating report: {str(e)}"
-        )
-
+        from .export_report import generate_and_upload_reports
+        urls = await asyncio.to_thread(generate_and_upload_reports, call_id)
+        return JSONResponse(content=urls)
+    except Exception as exc:
+        logger.exception("Export failed for call %s", call_id)
+        raise HTTPException(status_code=500, detail=str(exc))
+# ─────────────────────────────────────────────────────────────────────────────
+# Entrypoint
+# ─────────────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import uvicorn

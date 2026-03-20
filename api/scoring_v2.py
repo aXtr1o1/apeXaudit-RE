@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 def load_rubric_v2(rubric_path: str = None) -> Dict[str, Any]:
     """Load the version 2 rubric YAML file."""
     if rubric_path is None:
-        # Default to empire_rubric_v2.yaml
         rubric_file = Path(__file__).parent / "empire_rubric_v2.yaml"
     else:
         rubric_file = Path(rubric_path)
@@ -35,10 +34,10 @@ def load_rubric_v2(rubric_path: str = None) -> Dict[str, Any]:
             rubric_file = Path(__file__).parent / rubric_path
             if not rubric_file.exists():
                 rubric_file = Path(__file__).parent.parent / rubric_path
-    
+
     if not rubric_file.exists():
         raise FileNotFoundError(f"Rubric file not found: {rubric_path or 'empire_rubric_v2.yaml'}")
-    
+
     logger.info(f"Loading rubric v2 from: {rubric_file}")
     try:
         with open(rubric_file, 'r', encoding='utf-8') as f:
@@ -54,46 +53,38 @@ def load_rubric_v2(rubric_path: str = None) -> Dict[str, Any]:
 def load_project_reckoner() -> Dict[str, Any]:
     """Load project Ready Reckoner data from combined JSON for both Empire and HappiNest."""
     base_path = Path(__file__).parent.parent / "fuel-docs"
-    
-    # Try loading from combined knowledge file first
+
     combined_file = base_path / "project_knowledge.json"
     if combined_file.exists():
         logger.info(f"Loading combined project knowledge from: {combined_file}")
         try:
             with open(combined_file, 'r', encoding='utf-8') as f:
                 combined_data = json.load(f)
-                
-            # Convert new format to old format for backward compatibility
+
             if "projects" in combined_data:
                 converted_data = {
                     "extraction_date": combined_data.get("extraction_date", ""),
                     "files": {}
                 }
-                
-                # Convert Empire data
+
                 if "Empire" in combined_data["projects"]:
                     empire_files = combined_data["projects"]["Empire"].get("files", {})
                     for key, value in empire_files.items():
                         converted_data["files"][f"empire_{key}"] = value
-                
-                # Convert HappiNest data
+
                 if "HappiNest" in combined_data["projects"]:
                     happinest_files = combined_data["projects"]["HappiNest"].get("files", {})
                     for key, value in happinest_files.items():
                         converted_data["files"][f"happinest_{key}"] = value
-                
+
                 logger.info(f"Loaded Ready Reckoner data for both projects")
                 return converted_data
         except Exception as e:
             logger.warning(f"Error loading combined knowledge file: {e}")
-    
-    # Fallback to separate files for backward compatibility
-    combined_data = {
-        "extraction_date": "",
-        "files": {}
-    }
-    
-    # Load Empire data
+
+    # Fallback to separate files
+    combined_data = {"extraction_date": "", "files": {}}
+
     empire_file = base_path / "Empire" / "empire_extracted_data.json"
     if empire_file.exists():
         logger.info(f"Loading Empire Ready Reckoner from: {empire_file}")
@@ -101,7 +92,6 @@ def load_project_reckoner() -> Dict[str, Any]:
             with open(empire_file, 'r', encoding='utf-8') as f:
                 empire_data = json.load(f)
                 if "files" in empire_data:
-                    # Prefix keys with "empire_" to avoid conflicts
                     for key, value in empire_data["files"].items():
                         combined_data["files"][f"empire_{key}"] = value
                 if "extraction_date" in empire_data:
@@ -110,27 +100,24 @@ def load_project_reckoner() -> Dict[str, Any]:
             logger.warning(f"Error loading Empire data: {e}")
     else:
         logger.warning(f"Empire Ready Reckoner file not found: {empire_file}")
-    
-    # Load HappiNest data
+
     happinest_file = base_path / "HappiNest" / "happinest_extracted_data.json"
     if not happinest_file.exists():
-        # Also check Empire folder as fallback
         happinest_file = base_path / "Empire" / "happinest_extracted_data.json"
-    
+
     if happinest_file.exists():
         logger.info(f"Loading HappiNest Ready Reckoner from: {happinest_file}")
         try:
             with open(happinest_file, 'r', encoding='utf-8') as f:
                 happinest_data = json.load(f)
                 if "files" in happinest_data:
-                    # Prefix keys with "happinest_" to avoid conflicts
                     for key, value in happinest_data["files"].items():
                         combined_data["files"][f"happinest_{key}"] = value
         except Exception as e:
             logger.warning(f"Error loading HappiNest data: {e}")
     else:
-        logger.warning(f"HappiNest Ready Reckoner file not found")
-    
+        logger.debug("HappiNest Ready Reckoner file not found — skipping.")
+
     logger.info(f"Loaded Ready Reckoner data for both projects")
     return combined_data
 
@@ -138,9 +125,8 @@ def load_project_reckoner() -> Dict[str, Any]:
 def load_faq_data() -> Dict[str, Any]:
     """Load FAQ data from JSON file for both Empire and HappiNest."""
     base_path = Path(__file__).parent.parent / "fuel-docs"
-    
     combined_data = {}
-    
+
     # Load Empire FAQ data
     empire_faq_file = base_path / "Empire" / "empire_faq_data.json"
     if empire_faq_file.exists():
@@ -149,7 +135,6 @@ def load_faq_data() -> Dict[str, Any]:
             with open(empire_faq_file, 'r', encoding='utf-8') as f:
                 empire_faq = json.load(f)
                 if isinstance(empire_faq, dict):
-                    # Prefix keys with "empire_" to avoid conflicts
                     for key, value in empire_faq.items():
                         combined_data[f"empire_{key}"] = value
                 else:
@@ -157,9 +142,9 @@ def load_faq_data() -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Error loading Empire FAQ data: {e}")
     else:
-        logger.warning(f"Empire FAQ file not found: {empire_faq_file}")
-    
-    # Load HappiNest FAQ data
+        logger.debug("Empire FAQ file not present — skipping.")
+
+    # Load HappiNest FAQ data — silently skip if not present
     happinest_faq_file = base_path / "HappiNest" / "happinest_faq_data.json"
     if happinest_faq_file.exists():
         logger.info(f"Loading HappiNest FAQ data from: {happinest_faq_file}")
@@ -167,7 +152,6 @@ def load_faq_data() -> Dict[str, Any]:
             with open(happinest_faq_file, 'r', encoding='utf-8') as f:
                 happinest_faq = json.load(f)
                 if isinstance(happinest_faq, dict):
-                    # Prefix keys with "happinest_" to avoid conflicts
                     for key, value in happinest_faq.items():
                         combined_data[f"happinest_{key}"] = value
                 else:
@@ -175,8 +159,8 @@ def load_faq_data() -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Error loading HappiNest FAQ data: {e}")
     else:
-        logger.warning(f"HappiNest FAQ file not found: {happinest_faq_file}")
-    
+        logger.debug("HappiNest FAQ file not present — skipping.")
+
     logger.info(f"Loaded FAQ data for both projects")
     return combined_data
 
@@ -260,16 +244,15 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
     Handles both Empire and HappiNest project knowledge."""
     if not reckoner_data or "files" not in reckoner_data:
         return "Ready Reckoner data not available."
-    
+
     try:
         facts = []
         files = reckoner_data.get("files", {})
-        
-        # Extract Empire facts
+
+        # ── Extract Empire facts ───────────────────────────────────────────
         empire_reckoner = files.get("empire_reckoner_excel", {})
         if empire_reckoner.get("status") == "success":
             empire_sheets = empire_reckoner.get("sheets", {})
-            # Try different possible sheet names for Empire
             empire_sheet = None
             for sheet_name in ["Sheet2", "Ready Reckoner"]:
                 if sheet_name in empire_sheets:
@@ -277,48 +260,47 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                     if isinstance(empire_sheet, dict):
                         empire_sheet = empire_sheet.get("data", [])
                     break
-            
-            if empire_sheet and len(empire_sheet) >= 2:
-                # Extract headers and main data row
-                headers = empire_sheet[0]
-                main_row = empire_sheet[1] if len(empire_sheet) > 1 else []
-                
-                # Create a dictionary of the main project data
-                project_data = {}
-                for i, header in enumerate(headers):
-                    if i < len(main_row):
-                        project_data[header] = main_row[i]
-                
+
+            if empire_sheet and len(empire_sheet) >= 1:
+                # to_dict('records') returns list of dicts — use first row directly
+                first_row = empire_sheet[0]
+                if isinstance(first_row, dict):
+                    project_data = {k: str(v).strip() for k, v in first_row.items()}
+                else:
+                    # fallback: old list format (headers in row 0, data in row 1)
+                    headers = first_row
+                    main_row = empire_sheet[1] if len(empire_sheet) > 1 else []
+                    project_data = {}
+                    for i, header in enumerate(headers):
+                        if i < len(main_row):
+                            project_data[header] = str(main_row[i]).strip()
+
                 facts.append("=" * 80)
                 facts.append("READY RECKONER - ADITYARAM EMPIRE PHASE 2")
                 facts.append("Official Project Facts for Validation")
                 facts.append("=" * 80)
                 facts.append("")
-                
-                # Project Name
+
                 project = project_data.get("Project", "").strip()
                 if project:
                     facts.append(f"PROJECT NAME: {project}")
                     facts.append("  ✓ Acceptable mentions: 'Adityaram Empire', 'Empire Phase 2', 'Adityaram Empire Phase 2'")
                     facts.append("  ✗ CRITICAL ERROR: Any other project name = 0 score for project_knowledge_accuracy")
                     facts.append("")
-                
-                # Location
+
                 location = project_data.get("Location", "").strip()
                 if location:
                     facts.append(f"LOCATION: {location}")
                     facts.append("  ✓ Key details: Kelambakkam, OMR, 3 Kms from Kelambakkam Junction, Pudupakkam")
                     facts.append("")
-                
-                # Approval
+
                 approval = project_data.get("Approval", "").strip()
                 if approval:
                     facts.append(f"APPROVAL: {approval}")
                     facts.append("  ✓ Must be: DTCP & RERA Approved")
                     facts.append("  ✗ CRITICAL ERROR: Wrong approval status = 0 score")
                     facts.append("")
-                
-                # Pricing - CRITICAL
+
                 rate = project_data.get("Rate per sqft", "").strip()
                 if rate:
                     facts.append("PRICING (CRITICAL - STRICT VALIDATION REQUIRED):")
@@ -331,8 +313,7 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                     facts.append("     - Examples of WRONG prices: Rs. 5500, Rs. 5000, Rs. 4500, Rs. 7000, Rs. 8000")
                     facts.append("     - Even if agent says 'starting from Rs. 5500' = WRONG = 0 score")
                     facts.append("")
-                
-                # Plot Sizes - CRITICAL
+
                 plot_size = project_data.get("Actual Plot Size", "").strip()
                 if plot_size:
                     facts.append("PLOT SIZES (CRITICAL - STRICT VALIDATION REQUIRED):")
@@ -345,55 +326,48 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                     facts.append("     - Examples of WRONG minimum sizes: 500 sq.ft., 400 sq.ft., 550 sq.ft.")
                     facts.append("     - Even if agent says 'starting from 500 sq.ft.' = WRONG = 0 score")
                     facts.append("")
-                
-                # Price Range
+
                 price_onwards = project_data.get("Price Onwards", "").strip()
                 if price_onwards:
                     facts.append(f"PRICE RANGE: {price_onwards}")
                     facts.append("  ✓ Minimum: Rs. 42 Lakhs")
                     facts.append("  ✓ Maximum: Rs. 2.45 Crores")
                     facts.append("")
-                
-                # Land Extent
+
                 land_extent = project_data.get("Land Extent", "").strip()
                 if land_extent:
                     facts.append(f"LAND EXTENT: {land_extent}")
                     facts.append("  ✓ Must be: 12 Acres")
                     facts.append("")
-                
-                # Total Units
+
                 total_units = project_data.get("Total Units", "").strip()
                 if total_units:
                     facts.append(f"TOTAL PLOTS: {total_units}")
                     facts.append("  ✓ Phase 2: 223 plots (Total project: 268 plots)")
                     facts.append("")
-                
-                # Status
+
                 status = project_data.get("Status", "").strip()
                 if status:
                     facts.append(f"STATUS: {status}")
                     facts.append("  ✓ Must be: Ready to Construct")
                     facts.append("")
-        
-                # Bank Loan
+
                 bank_loan = project_data.get("Bank Loan", "").strip()
                 if bank_loan:
                     facts.append(f"BANK LOAN: {bank_loan}")
                     facts.append("  ✓ Up to 90% loan available")
                     facts.append("")
-                
-                # USPs
+
                 usp = project_data.get("USP", "").strip()
                 if usp:
                     facts.append(f"USP: {usp}")
                     facts.append("")
-                
-                # Features
+
                 features = project_data.get("Product Features", "").strip()
                 if features:
                     facts.append(f"PRODUCT FEATURES: {features}")
                     facts.append("")
-                
+
                 facts.append("=" * 80)
                 facts.append("VALIDATION INSTRUCTIONS - EMPIRE")
                 facts.append("=" * 80)
@@ -401,8 +375,8 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                 facts.append("For Empire project:")
                 facts.append("- CRITICAL ERRORS: Wrong project name, pricing outside Rs. 6000-6300 per sq.ft., minimum plot size below 617 sq.ft.")
                 facts.append("")
-        
-        # Extract HappiNest facts
+
+        # ── Extract HappiNest facts ────────────────────────────────────────
         happinest_reckoner = files.get("happinest_reckoner_excel", {})
         if happinest_reckoner.get("status") == "success":
             happinest_sheets = happinest_reckoner.get("sheets", {})
@@ -414,32 +388,31 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                     if happinest_data_list and len(happinest_data_list) > 0:
                         happinest_sheet = happinest_data_list
                         break
-            
+
             if happinest_sheet and len(happinest_sheet) > 0:
-                # Get the first row which contains the main project information
                 happinest_main_data = happinest_sheet[0] if isinstance(happinest_sheet[0], dict) else {}
-                
+
                 facts.append("")
                 facts.append("=" * 80)
                 facts.append("READY RECKONER - HAPPINEST")
                 facts.append("Official Project Facts for Validation")
                 facts.append("=" * 80)
                 facts.append("")
-                
-                # Extract HappiNest project facts
+
                 happinest_project = happinest_main_data.get("Project", "").strip()
                 if happinest_project:
                     facts.append(f"PROJECT NAME: {happinest_project}")
                     facts.append("  ✓ Acceptable mentions: 'HappiNest', 'Happinest', or variations")
                     facts.append("")
-                
-                for key in ["Location", "Approval", "Rate per sqft", "Plot Size", "Price\nonwards", "Price onwards", 
-                           "Land Extent", "Total Units", "Status", "Bank Loan", "USP", "Product Features"]:
+
+                for key in ["Location", "Approval", "Rate per sqft", "Plot Size",
+                            "Price\nonwards", "Price onwards", "Land Extent",
+                            "Total Units", "Status", "Bank Loan", "USP", "Product Features"]:
                     value = happinest_main_data.get(key, "").strip()
                     if value:
                         facts.append(f"{key.upper().replace('_', ' ')}: {value}")
                         facts.append("")
-                
+
                 facts.append("=" * 80)
                 facts.append("VALIDATION INSTRUCTIONS - HAPPINEST")
                 facts.append("=" * 80)
@@ -447,8 +420,8 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
                 facts.append("For HappiNest project:")
                 facts.append("- Validate against the facts listed above")
                 facts.append("")
-        
-        # General validation instructions
+
+        # ── General validation instructions ───────────────────────────────
         if facts:
             facts.append("")
             facts.append("=" * 80)
@@ -466,9 +439,9 @@ def extract_reckoner_facts(reckoner_data: Dict[str, Any]) -> str:
             facts.append("6. Minor variations acceptable: rounding numbers, slight wording differences")
             facts.append("7. NOT acceptable: contradicting core facts, wrong numbers, wrong project")
             facts.append("")
-        
+
         return "\n".join(facts) if facts else "Ready Reckoner data not available."
-        
+
     except Exception as e:
         logger.warning(f"Error extracting reckoner facts: {e}")
         return f"Ready Reckoner data available but error in extraction: {e}"
@@ -478,7 +451,7 @@ def format_speaker_segments(segments: List[Dict[str, Any]]) -> str:
     """Format speaker segments with timestamps for prompt."""
     if not segments:
         return "Speaker segments with timestamps not available."
-    
+
     lines = []
     lines.append("=" * 80)
     lines.append("TRANSCRIPT WITH SPEAKER SEGMENTS AND TIMESTAMPS")
@@ -487,33 +460,32 @@ def format_speaker_segments(segments: List[Dict[str, Any]]) -> str:
     lines.append("CRITICAL: Use these EXACT timestamps in your evidence citations.")
     lines.append("Format: [MM:SS - MM:SS] for ranges, [MM:SS] for single point")
     lines.append("")
-    
+
     sorted_segments = sorted(segments, key=lambda s: s.get("start_time", 0.0))
     last_end = None
-    
+
     for seg in sorted_segments:
         speaker = seg.get("speaker", "Unknown")
         start = seg.get("start_time", 0.0)
         end = seg.get("end_time", start)
         text = str(seg.get("text", "")).strip()
-        
+
         start_str = format_time(start)
         end_str = format_time(end)
-        
-        # Note silences/gaps
+
         if last_end is not None:
             gap = max(0.0, float(start) - float(last_end))
             if gap >= 2.5:
                 lines.append(f"[SILENCE: ~{gap:.1f}s gap]")
-        
+
         lines.append(f"{speaker} [{start_str} - {end_str}]: {text}")
         last_end = end
-    
+
     lines.append("")
     lines.append("=" * 80)
     lines.append("")
-    
-    return "\n".join(lines[:300])  # Limit to avoid token overflow
+
+    return "\n".join(lines[:300])
 
 
 def format_time(seconds: float) -> str:
@@ -533,7 +505,7 @@ def extract_faq_facts(faq_data: Dict[str, Any]) -> str:
     """Extract and format FAQ facts for knowledge base validation."""
     if not faq_data:
         return "FAQ data not available."
-    
+
     try:
         lines = []
         lines.append("=" * 80)
@@ -548,16 +520,14 @@ def extract_faq_facts(faq_data: Dict[str, Any]) -> str:
         lines.append("  - Verifying information about schools, hospitals, IT hubs, connectivity")
         lines.append("  - Ensuring agent provides complete and accurate answers")
         lines.append("")
-        
-        # Key Highlights
+
         highlights = faq_data.get("key_highlights", [])
         if highlights:
             lines.append("KEY HIGHLIGHTS:")
             for i, highlight in enumerate(highlights, 1):
                 lines.append(f"  {i}. {highlight}")
             lines.append("")
-        
-        # FAQs
+
         faqs = faq_data.get("faqs", [])
         if faqs:
             lines.append("FREQUENTLY ASKED QUESTIONS:")
@@ -569,7 +539,7 @@ def extract_faq_facts(faq_data: Dict[str, Any]) -> str:
                     lines.append(f"Q{i}. {question}")
                     lines.append(f"    A: {answer}")
                     lines.append("")
-        
+
         lines.append("=" * 80)
         lines.append("FAQ VALIDATION GUIDELINES")
         lines.append("=" * 80)
@@ -587,9 +557,9 @@ def extract_faq_facts(faq_data: Dict[str, Any]) -> str:
         lines.append("5. If agent mentions information from FAQ correctly, award points")
         lines.append("6. If agent provides incomplete or incorrect information covered in FAQ, reduce score")
         lines.append("")
-        
+
         return "\n".join(lines)
-        
+
     except Exception as e:
         logger.warning(f"Error extracting FAQ facts: {e}")
         return f"FAQ data available but error in extraction: {e}"
@@ -606,67 +576,54 @@ def create_advanced_scoring_prompt(
     Create advanced prompt for OpenAI with comprehensive evaluation instructions.
     Uses sophisticated prompt engineering techniques for accurate scoring.
     """
-    
-    # Extract rubric parameters
+
     categories_text = []
     for category in rubric.get('categories', []):
         cat_name = category.get('name', '')
         cat_desc = category.get('description', '')
         cat_max = category.get('max_points', 0)
-        
+
         categories_text.append(f"\n## {cat_name} (Total: {cat_max} points)")
         categories_text.append(f"   {cat_desc}")
         categories_text.append("")
-        
+
         for sub_param in category.get('sub_parameters', []):
             param_id = sub_param.get('id', '')
             param_name = sub_param.get('name', '')
             param_max = sub_param.get('max_points', 0)
             param_desc = sub_param.get('description', '')
-            
+
             categories_text.append(f"   ### {param_name} (ID: {param_id}) - Max: {param_max} points")
             categories_text.append(f"       {param_desc}")
             categories_text.append("")
-            
-            # Add scoring guide
+
             scoring_guide = sub_param.get('scoring_guide', {})
             if scoring_guide:
                 categories_text.append("       SCORING GUIDE:")
                 for score, guide_text in sorted(scoring_guide.items(), key=lambda x: int(x[0]) if str(x[0]).isdigit() else 0, reverse=True):
                     categories_text.append(f"       [{score} points]: {guide_text}")
                 categories_text.append("")
-            
-            # Add evidence requirements
+
             evidence_req = sub_param.get('evidence_required', [])
             if evidence_req:
                 categories_text.append("       EVIDENCE REQUIRED:")
                 for ev in evidence_req:
                     categories_text.append(f"       - {ev}")
                 categories_text.append("")
-            
-            # Add validation rules
+
             validation_rules = sub_param.get('validation_rules', [])
             if validation_rules:
                 categories_text.append("       VALIDATION RULES:")
                 for rule in validation_rules:
                     categories_text.append(f"       - {rule}")
                 categories_text.append("")
-    
+
     rubric_text = "\n".join(categories_text)
-    
-    # Format reckoner facts
     reckoner_text = extract_reckoner_facts(reckoner_data)
-    
-    # Format FAQ facts
     faq_text = extract_faq_facts(faq_data) if faq_data else "FAQ data not available."
-    
-    # Format calling script
     script_text = load_calling_script()
-    
-    # Format speaker segments
     segments_text = format_speaker_segments(speaker_segments) if speaker_segments else "Not available"
-    
-    # Create the comprehensive prompt
+
     prompt = f"""You are an expert call quality auditor for real estate pre-sales calls. Your task is to evaluate a call transcript against a detailed quality rubric with GRANULAR SCORING.
 
 # IMPORTANT: GRANULAR SCORING SYSTEM
@@ -859,7 +816,7 @@ For EACH parameter, provide:
    - For amenities, location details, schools/hospitals/IT hubs, use FAQ data for validation
    - For pricing, plot sizes, approvals, land extent, use Ready Reckoner for validation
    - Identify ALL discrepancies with detailed explanation and timestamps, indicating which source (Ready Reckoner or FAQ) was used
-   - **Format example**: 
+   - **Format example**:
      * "✓ Project name 'Adityaram Empire' **[1:15 - 1:17]** - CORRECT (per Ready Reckoner)"
      * "✗ Pricing 'Rs. 5500/sq.ft.' **[2:30 - 2:33]** - INCORRECT (Should be Rs. 6000-6300 per Ready Reckoner)"
      * "✓ Amenities '20+ world class amenities' **[3:10 - 3:12]** - CORRECT (per FAQ)"
@@ -934,7 +891,7 @@ Respond with a single JSON object where each key is a parameter ID and each valu
 
 **ONLY return the JSON object, no other text before or after.**
 """
-    
+
     return prompt
 
 
@@ -947,24 +904,23 @@ def score_transcript_v2(
 ) -> Dict[str, Any]:
     """
     Score transcript using advanced evaluation with granular scoring.
-    
+
     Returns:
         Dictionary with parameter scores, evidence, and validation details
     """
     if not OPENAI_API_KEY:
         raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
-    
-    # Use Azure OpenAI endpoint if configured
+
     client = OpenAI(
         api_key=OPENAI_API_KEY,
         base_url=AZURE_ENDPOINT
     )
-    
+
     prompt = create_advanced_scoring_prompt(transcript, rubric, reckoner_data, faq_data, speaker_segments)
-    
+
     logger.info(f"Calling OpenAI API with model: {OPENAI_MODEL}")
     logger.info(f"Prompt length: {len(prompt)} characters")
-    
+
     try:
         response = client.chat.completions.create(
             model=OPENAI_MODEL,
@@ -995,18 +951,16 @@ def score_transcript_v2(
                     "content": prompt
                 }
             ],
-            temperature=0.1,  # Low temperature for consistent, accurate scoring
+            temperature=0.1,
             response_format={"type": "json_object"}
         )
-        
+
         result_text = response.choices[0].message.content
         logger.info(f"OpenAI response received, length: {len(result_text)}")
-        
-        # Parse JSON response
+
         scoring_results = json.loads(result_text)
-        
         return scoring_results
-        
+
     except json.JSONDecodeError as e:
         logger.error(f"Failed to parse OpenAI JSON response: {e}")
         logger.error(f"Response was: {result_text[:500]}...")
@@ -1026,67 +980,60 @@ def compile_final_report(
     Compile final scoring report with summary and detailed breakdowns.
     """
     total_possible = rubric.get('total_points', 100)
-    
     total_awarded = 0
-    
-    # Organize results by category
     category_scores = {}
     detailed_scores = []
-    
+
     for category in rubric.get('categories', []):
         cat_id = category.get('id')
         cat_name = category.get('name')
-        # Category max from rubric (includes all parameters)
         cat_max = category.get('max_points', 0)
         cat_awarded = 0
         cat_details = []
-        
+
         for sub_param in category.get('sub_parameters', []):
             param_id = sub_param.get('id')
             param_name = sub_param.get('name')
             param_max = sub_param.get('max_points', 0)
-            
-            # Get scoring result
+
             result = scoring_results.get(param_id, {})
             param_score = result.get('score', 0)
             rationale = result.get('rationale', 'No rationale provided')
             evidence = result.get('evidence', [])
             validation_notes = result.get('validation_notes', '')
             is_na = False
-            
-            # Handle NA scoring: -1 means Not Applicable and awards full points
+
             if param_score == -1:
                 logger.info(f"Parameter {param_id} marked as NA, awarding full {param_max} points")
                 param_score = param_max
                 is_na = True
-            # Ensure score is within bounds
             elif param_score < 0:
                 logger.warning(f"Score for {param_id} was negative ({param_score}), setting to 0")
                 param_score = 0
             elif param_score > param_max:
                 logger.warning(f"Score for {param_id} was above max ({param_score} > {param_max}), setting to {param_max}")
                 param_score = param_max
-            
+
             cat_awarded += param_score
             total_awarded += param_score
-            
+
             param_detail = {
                 "id": param_id,
                 "name": param_name,
                 "max_points": param_max,
-                "points_awarded": param_score,  # UI compatibility
+                "points_awarded": param_score,
                 "score": param_score,
                 "percentage": round((param_score / param_max * 100), 2) if param_max > 0 else 0,
                 "rationale": rationale,
                 "evidence": evidence,
                 "validation_notes": validation_notes,
-                "response": "V2",  # Indicator for V2 scoring
-                "is_na": is_na  # Indicator for NA (Not Applicable) scoring
+                "response": "V2",
+                "is_na": is_na
             }
-            
+
             cat_details.append(param_detail)
             detailed_scores.append(param_detail)
-        
+
         category_scores[cat_id] = {
             "name": cat_name,
             "max_points": cat_max,
@@ -1094,11 +1041,10 @@ def compile_final_report(
             "percentage": round((cat_awarded / cat_max * 100), 2) if cat_max > 0 else 0,
             "parameters": cat_details
         }
-    
+
     percentage = round((total_awarded / total_possible * 100), 2) if total_possible > 0 else 0
     logger.info(f"Scoring complete: {total_awarded}/{total_possible} ({percentage}%)")
-    
-    # Return format compatible with existing UI
+
     metadata = {
         "model_used": OPENAI_MODEL,
         "transcript_length": transcript_length,
@@ -1106,58 +1052,51 @@ def compile_final_report(
         "scoring_system": "granular_v2",
         "version": "2.0"
     }
-    
-    result = {
+
+    return {
         "rubric_title": rubric.get('title', 'Empire Pre-Sales Call Quality Audit'),
         "total_points": total_possible,
         "total_score": total_awarded,
         "percentage": percentage,
-        "criteria_scores": detailed_scores,  # UI expects this - includes all parameter scores for reference
-        "category_scores": category_scores,  # Main parameters (categories) with their sub-parameters
+        "criteria_scores": detailed_scores,
+        "category_scores": category_scores,
         "metadata": metadata
     }
-    
-    return result
 
 
 def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = None) -> Dict[str, Any]:
     """
     Main entry point for transcript scoring with version 2 system.
-    
+
     Args:
         transcript_data: Dictionary containing:
             - transcription: Full transcript text
             - speaker_segments: List of speaker segments with timing (optional)
         rubric_path: Path to rubric YAML file (defaults to empire_rubric_v2.yaml)
-    
+
     Returns:
         Comprehensive scoring report
     """
     logger.info("Starting transcript scoring with V2 system (granular scoring)")
-    
+
     transcript = transcript_data.get("transcription", "")
     if not transcript or not transcript.strip():
         raise ValueError("Transcript is empty or missing")
-    
+
     logger.info(f"Transcript length: {len(transcript)} characters")
-    
-    # Load rubric
+
     rubric = load_rubric_v2(rubric_path)
     logger.info(f"Loaded rubric v2: {rubric.get('title', 'Unknown')}")
-    
-    # Load Ready Reckoner (both Empire and HappiNest)
+
     reckoner_data = load_project_reckoner()
     logger.info(f"Loaded Ready Reckoner data for both projects")
-    
-    # Load FAQ data (both Empire and HappiNest)
+
     faq_data = load_faq_data()
     logger.info(f"Loaded FAQ data for both projects")
-    
-    # Get speaker segments
+
     speaker_segments = transcript_data.get("speaker_segments", [])
     logger.info(f"Speaker segments: {len(speaker_segments)}")
-    
-    # Perform scoring
+
     scoring_results = score_transcript_v2(
         transcript=transcript,
         rubric=rubric,
@@ -1165,15 +1104,14 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
         faq_data=faq_data,
         speaker_segments=speaker_segments
     )
-    
-    # Compile final report
+
     final_report = compile_final_report(
         scoring_results=scoring_results,
         rubric=rubric,
         transcript_length=len(transcript),
         num_segments=len(speaker_segments)
     )
-    
+
     # Add engagement curve analysis
     try:
         from .engagement_analysis import analyze_sentiment_over_time
@@ -1187,7 +1125,6 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
         logger.info("Engagement curve analysis complete")
     except Exception as e:
         logger.warning(f"Error generating engagement curve: {str(e)}")
-        # Add default engagement curve with dynamic time labels from segments
         total_dur = 0
         if speaker_segments:
             last_seg = speaker_segments[-1]
@@ -1205,6 +1142,5 @@ def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = No
             "engagement_summary": "Engagement data is not available.",
             "num_points": num_pts
         }
-    
-    return final_report
 
+    return final_report

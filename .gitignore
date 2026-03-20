@@ -40,3 +40,8 @@ Thumbs.db
 
 # Node modules (UI)
 ui/node_modules/
+
+venv/
+.env
+__pycache__/
+*.pyc
