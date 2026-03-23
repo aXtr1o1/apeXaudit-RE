@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -28,7 +29,30 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Audio Transcription and Review API")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lifespan — replaces deprecated @app.on_event("startup")
+# ─────────────────────────────────────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup — build dashboard cache from existing Supabase data
+    try:
+        from .dashboard import build_cache
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, build_cache)
+        logger.info("Dashboard cache build triggered on startup.")
+    except Exception as e:
+        logger.warning("Dashboard cache build on startup failed (non-fatal): %s", e)
+    yield
+    # Shutdown — nothing needed
+
+
+app = FastAPI(title="Audio Transcription and Review API", lifespan=lifespan)
+
+# Register dashboard router
+from .dashboard import router as dashboard_router
+app.include_router(dashboard_router)
 
 # CORS — allow all origins in development
 app.add_middleware(
@@ -55,6 +79,16 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Catch-all for any unhandled exceptions — prevents raw 500s leaking internals."""
+    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Root
 # ─────────────────────────────────────────────────────────────────────────────
@@ -71,6 +105,8 @@ async def root():
             "analyze_call":            "/analyze-call",
             "report_and_score_stream": "/report-and-score-stream",
             "score":                   "/score-transcript",
+            "export_report":           "/export-report/{call_id}",
+            "dashboard":               "/dashboard/overview",
         },
     }
 
@@ -125,13 +161,13 @@ async def transcribe_audio_endpoint(
         )
         return JSONResponse(content=result)
 
-    except ValueError as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid audio file: {exc}")
     except Exception as exc:
         logger.exception("Transcription error for %s", filename)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Internal transcription error")
     finally:
         if audio_path.exists():
             audio_path.unlink()
@@ -193,21 +229,16 @@ async def analyze_call_endpoint(
     Full call analysis pipeline — single blocking response.
 
     Flow:
-        1. Transcribe via Soniox → speaker segments + timestamps
-        2. run_full_pipeline():
-               - fetch emotions per segment via SageMaker (integration.py)
-               - align emotions to segments by timestamp overlap
-               - tag segments: start / mid / close
-               - OpenAI analysis: soft skills + stage summaries +
-                 failure moments + emotional insights
-               - compute agent score (per-skill + weighted overall)
-               - build final report
-        3. score_transcript_main() → granular rubric scoring + engagement curve
-        4. generate_report() → qualitative summaries for PDF/Excel export
-        5. classify_lead() → HOT / WARM / COLD lead classification
-        6. Extract agent name → get or create agent in DB
-        7. Save all results to Supabase
-        8. Return full result
+        1.  Transcribe via Soniox → speaker segments + timestamps
+        2.  run_full_pipeline() → emotions + stage + OpenAI analysis
+        3.  score_transcript_main() → Empire rubric scoring + engagement curve
+        4.  score_gsquare() → GSquare SOP rubric scoring
+        5.  generate_report() → qualitative summaries
+        6.  classify_lead() → HOT / WARM / COLD
+        7.  Extract agent name
+        8.  Save all results to Supabase
+        9.  Generate + upload PDF + Excel reports
+        10. Refresh dashboard cache
     """
     filename   = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
     audio_path = _tmp_path(filename)
@@ -241,7 +272,7 @@ async def analyze_call_endpoint(
             result["report"]["agent_score"]["overall_grade"],
         )
 
-        # ── Step 3: Granular rubric scoring + engagement curve ─────────────
+        # ── Step 3: Empire rubric scoring + engagement curve ───────────────
         score_data: Optional[Dict[str, Any]] = None
         try:
             from .scoring_v2 import score_transcript_main
@@ -263,17 +294,40 @@ async def analyze_call_endpoint(
         except Exception as score_exc:
             logger.warning("Rubric scoring failed (non-fatal): %s", score_exc)
 
-        # ── Step 4: Qualitative report (summaries for PDF/Excel export) ────
+        # ── Step 4: GSquare SOP rubric scoring ────────────────────────────
+        try:
+            from .gsquare_scoring import load_gsquare_rubric, score_gsquare
+            logger.info("Running GSquare scoring...")
+            rubric = load_gsquare_rubric()
+            gsquare_result = await asyncio.to_thread(
+                score_gsquare,
+                {
+                    "llm_analysis": result.get("llm_analysis", {}),
+                    "report":       result.get("report", {}),
+                },
+                rubric,
+                transcription_text,
+            )
+            result["gsquare_score"] = gsquare_result
+            logger.info(
+                "GSquare scoring done — %s/%s (%.1f%%)",
+                gsquare_result.get("total_score"),
+                gsquare_result.get("total_points"),
+                gsquare_result.get("percentage", 0),
+            )
+        except Exception as gsquare_exc:
+            logger.warning("GSquare scoring failed (non-fatal): %s", gsquare_exc)
+
+        # ── Step 5: Qualitative report ─────────────────────────────────────
         try:
             from .reporting import generate_report
             logger.info("Generating qualitative report...")
-            transcript_data = {
-                "transcription":    transcription_text,
-                "speaker_segments": segments,
-            }
             qualitative_report = await asyncio.to_thread(
                 generate_report,
-                transcript_data,
+                {
+                    "transcription":    transcription_text,
+                    "speaker_segments": segments,
+                },
                 score_data or result["report"],
             )
             result["qualitative_report"] = qualitative_report
@@ -282,7 +336,7 @@ async def analyze_call_endpoint(
             logger.warning("Qualitative report generation failed (non-fatal): %s", report_exc)
             result["qualitative_report"] = None
 
-        # ── Step 5: Lead heat classification ──────────────────────────────
+        # ── Step 6: Lead heat classification ──────────────────────────────
         try:
             from .lead_classification import classify_lead
             logger.info("Classifying lead...")
@@ -301,14 +355,14 @@ async def analyze_call_endpoint(
             logger.warning("Lead classification failed (non-fatal): %s", lead_exc)
             result["lead_classification"] = None
 
-        # ── Step 6: Extract agent name ─────────────────────────────────────
+        # ── Step 7: Extract agent name ─────────────────────────────────────
         agent_name: Optional[str] = extract_agent_name(transcription_text)
         if agent_name:
             logger.info("Agent name extracted: '%s'", agent_name)
         else:
             logger.info("Agent name could not be extracted — call saved without agent link.")
 
-        # ── Step 7: Save to Supabase ───────────────────────────────────────
+        # ── Step 8: Save to Supabase ───────────────────────────────────────
         call_id: Optional[str] = None
         try:
             call_id = await asyncio.to_thread(
@@ -324,7 +378,8 @@ async def analyze_call_endpoint(
             logger.error("Supabase save failed for %s: %s", filename, db_exc)
             logger.error("Supabase error type: %s", type(db_exc).__name__)
             logger.error("Supabase error detail: %s", str(db_exc))
-                # ── Step 8: Generate and upload PDF + Excel reports ───────────────
+
+        # ── Step 9: Generate and upload PDF + Excel reports ────────────────
         try:
             from .export_report import generate_and_upload_reports
             logger.info("Generating audit reports...")
@@ -338,15 +393,26 @@ async def analyze_call_endpoint(
             logger.warning("Report export failed (non-fatal): %s", export_exc)
             result["pdf_url"]   = None
             result["excel_url"] = None
-            
+
+        # ── Step 10: Refresh dashboard cache ──────────────────────────────
+        try:
+            from .dashboard import build_cache
+            loop = asyncio.get_event_loop()
+            loop.run_in_executor(None, build_cache)
+        except Exception:
+            pass  # Non-fatal — cache will refresh on next TTL
+
         result["call_id"] = call_id
         return JSONResponse(content=result)
 
     except HTTPException:
         raise
+    except ValueError as exc:
+        logger.error("Invalid input in /analyze-call for %s: %s", filename, exc)
+        raise HTTPException(status_code=400, detail=f"Invalid input data: {exc}")
     except Exception as exc:
         logger.exception("Error in /analyze-call for %s", filename)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Internal server error during analysis")
     finally:
         if audio_path.exists():
             audio_path.unlink()
@@ -354,7 +420,40 @@ async def analyze_call_endpoint(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Endpoint 4 — Report + score stream (existing flow)
+# Dashboard cache filter endpoints (legacy — kept for backward compatibility)
+# Full dashboard endpoints are registered via dashboard_router above
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.get("/dashboard/filter/score-range")
+async def dashboard_filter_score_range(min_score: float = 0, max_score: float = 100):
+    from .dashboard_cache import filter_by_score_range
+    results = await asyncio.to_thread(filter_by_score_range, min_score, max_score)
+    return JSONResponse(content={"count": len(results), "results": results})
+
+
+@app.get("/dashboard/filter/emotion")
+async def dashboard_filter_emotion(emotion: str):
+    from .dashboard_cache import filter_by_emotion
+    results = await asyncio.to_thread(filter_by_emotion, emotion)
+    return JSONResponse(content={"count": len(results), "results": results})
+
+
+@app.get("/dashboard/filter/failure-count")
+async def dashboard_filter_failure_count(count: int):
+    from .dashboard_cache import filter_by_failure_count
+    results = await asyncio.to_thread(filter_by_failure_count, count)
+    return JSONResponse(content={"count": len(results), "results": results})
+
+
+@app.get("/dashboard/filter/criteria")
+async def dashboard_filter_criteria(criteria_id: str, level: str):
+    from .dashboard_cache import filter_by_criteria
+    results = await asyncio.to_thread(filter_by_criteria, criteria_id, level)
+    return JSONResponse(content={"count": len(results), "results": results})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 4 — Report + score stream
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/report-and-score-stream")
@@ -382,7 +481,6 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
             from .reporting import generate_report_stream
             from .scoring_v2 import score_transcript_main
 
-            # 1) Stream report first
             report_complete_payload: Optional[Dict[str, Any]] = None
             for item in generate_report_stream(transcript_data, score_data=None):
                 if "chunk" in item:
@@ -391,7 +489,6 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
                     report_complete_payload = item["complete"]
                     yield _sse_message("report_complete", report_complete_payload)
 
-            # 2) Run scoring in thread
             score_result = await asyncio.to_thread(
                 score_transcript_main,
                 {
@@ -432,8 +529,7 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
 @app.post("/score-transcript")
 async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     """
-    Score a transcript against the rubric using OpenAI.
-
+    Score a transcript against the Empire rubric using OpenAI.
     No audio required — works on already-transcribed text.
 
     Expected input:
@@ -451,23 +547,34 @@ async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
         return JSONResponse(content=score_transcript_main(transcript_data))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=f"Missing required field: {exc}")
     except Exception as exc:
         logger.error("Scoring error: %s", exc)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Internal scoring error")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Endpoint 6 — Export PDF + Excel audit pack
+# ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/export-report/{call_id}")
 async def export_report_endpoint(call_id: str):
     """
     Generate PDF + Excel audit pack for a call and upload to Supabase Storage.
-    Returns download URLs. Frontend shows these as download buttons.
+    Returns download URLs. Useful for regenerating reports for old calls.
     """
+    if not call_id or len(call_id) != 36:
+        raise HTTPException(status_code=400, detail="Invalid call_id format — expected a UUID.")
     try:
         from .export_report import generate_and_upload_reports
         urls = await asyncio.to_thread(generate_and_upload_reports, call_id)
         return JSONResponse(content=urls)
     except Exception as exc:
         logger.exception("Export failed for call %s", call_id)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Export failed")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Entrypoint
 # ─────────────────────────────────────────────────────────────────────────────

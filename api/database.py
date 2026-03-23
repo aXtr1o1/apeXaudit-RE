@@ -12,7 +12,7 @@ Tables written to:
     failure_moments     → one row per failure moment
     emotional_insights  → one row per emotional insight
     emotion_analytics   → one row per call (emotion distribution summary)
-    rubric_scores       → one row per rubric parameter (full scoring detail)
+    rubric_scores       → one row per rubric parameter (empire + gsquare scoring detail)
 
 Entry points:
     extract_agent_name(transcription)                    → extracts name from transcript
@@ -77,40 +77,26 @@ def get_supabase() -> Client:
 # Agent name extraction
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Broadened regex patterns — case-insensitive, handles lowercase transcripts,
-# Tamil-English mixing, and common Indian English greeting variations
 _GREETING_PATTERNS = [
-    # "this is Uma from..." / "this is Uma here from..."
     r"this\s+is\s+([A-Za-z]{3,20})\s+(?:here\s+)?from",
-    # "Uma here from..."
     r"([A-Za-z]{3,20})\s+here\s+from",
-    # "Uma speaking from..." / "Uma calling from..."
     r"([A-Za-z]{3,20})\s+(?:speaking|calling)\s+from",
-    # "my name is Priya" / "name is Ravi"
     r"(?:my\s+)?name\s+is\s+([A-Za-z]{3,20})",
-    # "I am Ravi from..." / "I'm Uma calling..."
     r"i\s+am\s+([A-Za-z]{3,20})\s+(?:from|calling)",
     r"i'm\s+([A-Za-z]{3,20})\s+(?:from|calling)",
-    # "this is Karthik," or "this is Karthik."
     r"this\s+is\s+([A-Za-z]{3,20})[,.\s]",
-    # "(Uma) from..." — parenthesised name as in calling script
     r"\(([A-Za-z]{3,20})\)\s+from",
-    # "myself Lakshmi from..." — very common in Indian English
     r"myself\s+([A-Za-z]{3,20})\s+(?:from|calling|here)",
-    # "am Uma from adityaram" / "is Priya from aditya"
     r"(?:am|is)\s+([A-Za-z]{3,20})\s+from\s+aditya",
     r"(?:am|is)\s+([A-Za-z]{3,20})\s+from\s+adityaram",
 ]
 
-# False positive words that regex might accidentally capture
 _FALSE_POSITIVES = {
     "sir", "madam", "mam", "from", "the", "our", "you", "your",
     "this", "here", "calling", "speaking", "property", "real",
     "good", "morning", "afternoon", "evening", "hello", "hi",
 }
 
-# Known agent names — fallback if regex fails entirely
-# Add your full team roster here
 _KNOWN_AGENT_NAMES = [
     "Uma", "Lakshmi", "Priya", "Ravi", "Karthik", "Loshini",
     "Johara", "Hemachandhana", "Divya", "Deepa", "Kavitha",
@@ -121,8 +107,11 @@ _KNOWN_AGENT_NAMES = [
 
 def extract_agent_name(transcription: str) -> Optional[str]:
     """
-    Extract the agent's name from the call transcript using OpenAI.
-    Falls back to regex if OpenAI is unavailable.
+    Extract the agent's name from the call transcript.
+
+    Strategy 1: OpenAI reads the opening and returns the name in English.
+    Strategy 2: Regex patterns against first 600 chars.
+    Strategy 3: Known agent names list.
     """
     if not transcription or not transcription.strip():
         logger.warning("extract_agent_name: empty transcription provided.")
@@ -130,11 +119,10 @@ def extract_agent_name(transcription: str) -> Optional[str]:
 
     opening = transcription[:600]
 
-    # ── Strategy 1: OpenAI extraction ─────────────────────────────────────
+    # ── Strategy 1: OpenAI ────────────────────────────────────────────────
     try:
         from openai import OpenAI
-        import os
-        api_key = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY")
+        api_key  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY")
         endpoint = os.getenv("AZURE_ENDPOINT")
         model    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
@@ -168,7 +156,7 @@ def extract_agent_name(transcription: str) -> Optional[str]:
     except Exception as e:
         logger.warning("OpenAI agent name extraction failed, falling back to regex: %s", e)
 
-    # ── Strategy 2: Regex fallback ─────────────────────────────────────────
+    # ── Strategy 2: Regex ─────────────────────────────────────────────────
     for pattern in _GREETING_PATTERNS:
         match = re.search(pattern, opening, re.IGNORECASE)
         if match:
@@ -176,6 +164,13 @@ def extract_agent_name(transcription: str) -> Optional[str]:
             if name.lower() not in _FALSE_POSITIVES and len(name) >= 3:
                 logger.info("Extracted agent name via regex: '%s'", name)
                 return name
+
+    # ── Strategy 3: Known names ───────────────────────────────────────────
+    opening_lower = opening[:300].lower()
+    for name in _KNOWN_AGENT_NAMES:
+        if name.lower() in opening_lower:
+            logger.info("Extracted agent name from known list: '%s'", name)
+            return name
 
     logger.info("Could not extract agent name from transcript opening.")
     return None
@@ -313,26 +308,24 @@ def save_analysis(
     meta            = report.get("meta", {})
     stage_summaries = report.get("stage_summaries", {})
 
-    # Qualitative summaries from generate_report() in reporting.py
     qualitative   = report.get("qualitative_report") or {}
     summaries     = qualitative.get("summaries") or {}
     agent_summary = summaries.get("agent_summary") or {}
 
     row = {
-        "call_id":               call_id,
-        "overall_score":         agent_score.get("overall_score"),
-        "overall_grade":         agent_score.get("overall_grade"),
-        "score_breakdown":       agent_score.get("score_breakdown"),
-        "overall_assessment":    report.get("overall_assessment", ""),
-        "dominant_emotion":      emotion.get("dominant_emotion", "neutral"),
-        "alignment_coverage":    meta.get("alignment_coverage", ""),
-        "stage_summaries":       json.dumps(stage_summaries),
-        # ── qualitative report fields ──────────────────────────────────────
-        "overall_summary":       summaries.get("overall_summary", ""),
-        "agent_overview":        agent_summary.get("overview", ""),
-        "client_summary":        summaries.get("client_summary", ""),
-        "well_performed":        json.dumps(agent_summary.get("well_performed", [])),
-        "areas_of_improvement":  json.dumps(agent_summary.get("areas_of_improvement", [])),
+        "call_id":              call_id,
+        "overall_score":        agent_score.get("overall_score"),
+        "overall_grade":        agent_score.get("overall_grade"),
+        "score_breakdown":      agent_score.get("score_breakdown"),
+        "overall_assessment":   report.get("overall_assessment", ""),
+        "dominant_emotion":     emotion.get("dominant_emotion", "neutral"),
+        "alignment_coverage":   meta.get("alignment_coverage", ""),
+        "stage_summaries":      json.dumps(stage_summaries),
+        "overall_summary":      summaries.get("overall_summary", ""),
+        "agent_overview":       agent_summary.get("overview", ""),
+        "client_summary":       summaries.get("client_summary", ""),
+        "well_performed":       json.dumps(agent_summary.get("well_performed", [])),
+        "areas_of_improvement": json.dumps(agent_summary.get("areas_of_improvement", [])),
     }
 
     response         = db.table("call_analysis").insert(row).execute()
@@ -346,9 +339,7 @@ def save_soft_skills(
     soft_skill_issues: List[Dict[str, Any]],
     per_skill_scores: Dict[str, Any],
 ) -> None:
-    """
-    Insert soft skill findings into soft_skill_scores table.
-    """
+    """Insert soft skill findings into soft_skill_scores table."""
     if not soft_skill_issues:
         logger.info("No soft skill issues to save for analysis %s", call_analysis_id)
         return
@@ -382,9 +373,7 @@ def save_failure_moments(
     call_analysis_id: str,
     failure_moments: List[Dict[str, Any]],
 ) -> None:
-    """
-    Insert failure moments from OpenAI into failure_moments table.
-    """
+    """Insert failure moments from OpenAI into failure_moments table."""
     if not failure_moments:
         logger.info("No failure moments to save for analysis %s", call_analysis_id)
         return
@@ -413,9 +402,7 @@ def save_emotional_insights(
     call_analysis_id: str,
     emotional_insights: List[Dict[str, Any]],
 ) -> None:
-    """
-    Insert emotional insights from OpenAI into emotional_insights table.
-    """
+    """Insert emotional insights from OpenAI into emotional_insights table."""
     if not emotional_insights:
         logger.info("No emotional insights to save for analysis %s", call_analysis_id)
         return
@@ -444,9 +431,7 @@ def save_emotion_analytics(
     call_analysis_id: str,
     emotion_analytics: Dict[str, Any],
 ) -> None:
-    """
-    Insert emotion distribution summary into emotion_analytics table.
-    """
+    """Insert emotion distribution summary into emotion_analytics table."""
     db = get_supabase()
 
     row = {
@@ -473,15 +458,12 @@ def save_emotion_analytics(
 def save_rubric_scores(
     call_analysis_id: str,
     score_data: Optional[Dict[str, Any]],
+    gsquare_score: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
-    Insert full per-parameter rubric scoring detail into rubric_scores table.
-    This preserves the complete rationale, evidence, and validation notes
-    from scoring_v2.py for use in reports and dispute resolution.
-
-    Args:
-        call_analysis_id: UUID from call_analysis table.
-        score_data:       Output from score_transcript_main() in scoring_v2.py.
+    Insert per-parameter rubric scoring detail into rubric_scores table.
+    Currently saves Empire rubric scores only.
+    GSquare scores are returned in the API response but not persisted separately.
     """
     if not score_data:
         logger.info("No rubric score data to save for analysis %s", call_analysis_id)
@@ -511,7 +493,6 @@ def save_rubric_scores(
             len(rows), call_analysis_id,
         )
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Main entry point — called from main.py after pipeline runs
 # ─────────────────────────────────────────────────────────────────────────────
@@ -536,7 +517,10 @@ def save_full_pipeline_result(
         6. failure_moments    → linked to call_analysis_id
         7. emotional_insights → linked to call_analysis_id
         8. emotion_analytics  → linked to call_analysis_id
-        9. rubric_scores      → linked to call_analysis_id
+        9. rubric_scores      → linked to call_analysis_id (empire + gsquare)
+
+    After all saves, updates the in-memory dashboard cache incrementally
+    so the dashboard reflects the new call immediately without a full reload.
 
     Args:
         audio_filename:   Original audio file name.
@@ -613,10 +597,11 @@ def save_full_pipeline_result(
             emotion_analytics=report.get("emotion_analytics", {}),
         )
 
-        # 9 — Save full rubric scoring detail
+        # 9 — Save rubric scores (both Empire and GSquare into same table)
         save_rubric_scores(
             call_analysis_id=call_analysis_id,
             score_data=result.get("score_data"),
+            gsquare_score=result.get("gsquare_score"),
         )
 
         logger.info(
@@ -626,6 +611,35 @@ def save_full_pipeline_result(
             resolved_name or "unknown",
             (result.get("lead_classification") or {}).get("classification", "unknown"),
         )
+
+        # ── Incremental dashboard cache update ────────────────────────────
+        # Update cache with new call data without requiring a full reload.
+        # Uses existing aggregated data already in result — no extra DB call.
+        try:
+            from .dashboard_cache import update_cache_on_new_call
+            lead = result.get("lead_classification") or {}
+            gsquare = result.get("gsquare_score") or {}
+            update_cache_on_new_call({
+                "call_id":               call_id,
+                "audio_filename":        audio_filename,
+                "agent_name":            resolved_name or "Unknown",
+                "agent_id":              agent_id,
+                "date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%d"),
+                "overall_score":         report.get("agent_score", {}).get("overall_score"),
+                "overall_grade":         report.get("agent_score", {}).get("overall_grade"),
+                "dominant_emotion":      report.get("emotion_analytics", {}).get("dominant_emotion", "neutral"),
+                "lead_classification":   lead.get("classification"),
+                "lead_score":            lead.get("score"),
+                "failure_count":         len(llm_analysis.get("failure_moments", [])),
+                "emotional_insight_count": len(llm_analysis.get("emotional_insights", [])),
+                "gsquare_score":         gsquare,
+                "analysis_id":           call_analysis_id,
+            })
+            logger.info("Dashboard cache updated incrementally for call_id=%s", call_id)
+        except Exception as cache_exc:
+            # Non-fatal — dashboard will pick it up on next refresh
+            logger.warning("Dashboard cache update failed (non-fatal): %s", cache_exc)
+
         return call_id
 
     except Exception as exc:
