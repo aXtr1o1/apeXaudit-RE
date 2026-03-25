@@ -79,23 +79,3 @@ def filter_by_failure_count(count: int) -> List[Dict[str, Any]]:
         r for r in get_dashboard_cache().values()
         if r.get("failure_count") == count
     ]
-
-
-def filter_by_criteria(criteria_id: str, level: str) -> List[Dict[str, Any]]:
-    """
-    Filter calls where a specific GSquare criterion is at a given label level.
-    Uses gsquare_score stored in cache record (set by database.py on save).
-    """
-    level_low = level.lower().strip()
-    out = []
-    for r in get_dashboard_cache().values():
-        gsquare = r.get("gsquare_score") or {}
-        scores  = gsquare.get("criteria_scores", [])
-        for cs in scores:
-            if (
-                cs.get("id") == criteria_id
-                and str(cs.get("label", "")).lower() == level_low
-            ):
-                out.append(r)
-                break
-    return out

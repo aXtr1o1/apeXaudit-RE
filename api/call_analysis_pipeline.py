@@ -673,6 +673,69 @@ def build_report(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Service 6b — Engagement emotion payload builder
+# ─────────────────────────────────────────────────────────────────────────────
+
+def build_engagement_emotion_payload(
+    staged_segments: List[Dict[str, Any]],
+    emotion_response: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Package the emotion-enriched, stage-tagged segments into a serialisable
+    dict that the dashboard's OpenAI engagement-drop analyser can consume.
+
+    This is called at the end of run_full_pipeline() and its output is stored
+    alongside the pipeline result so the dashboard can read it without re-running
+    the audio analysis.
+
+    Returns:
+    {
+        "segments": [
+            {
+                "speaker":    str,           # "Speaker 1" / "Speaker 2"
+                "start_time": float,         # seconds
+                "end_time":   float,
+                "stage":      str,           # "start" | "mid" | "close"
+                "emotion":    str,           # e.g. "happy", "angry", "neutral"
+                "text":       str,           # transcript line
+            },
+            ...
+        ],
+        "emotion_summary": {
+            "dominant_emotion":     str,
+            "emotion_distribution": Dict,    # { "happy": float%, ... }
+            "emotion_durations":    Dict,    # { "happy": float_seconds, ... }
+            "transitions":          List,    # [ {"from": str, "to": str, "timestamp": float} ]
+            "summary":              str,
+        }
+    }
+    """
+    emotion_response = emotion_response or {}
+
+    segments_out = []
+    for seg in staged_segments:
+        segments_out.append({
+            "speaker":    seg.get("speaker",    "Unknown"),
+            "start_time": float(seg.get("start_time", 0.0)),
+            "end_time":   float(seg.get("end_time",   0.0)),
+            "stage":      seg.get("stage",      "unknown"),
+            "emotion":    seg.get("emotion",    "neutral"),
+            "text":       seg.get("text",       ""),
+        })
+
+    return {
+        "segments": segments_out,
+        "emotion_summary": {
+            "dominant_emotion":     emotion_response.get("dominant_emotion",     "neutral"),
+            "emotion_distribution": emotion_response.get("emotion_distribution", {}),
+            "emotion_durations":    emotion_response.get("emotion_durations",    {}),
+            "transitions":          emotion_response.get("transitions",          []),
+            "summary":              emotion_response.get("summary",              ""),
+        },
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Pipeline Orchestrator — Entry Point
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -730,6 +793,9 @@ def run_full_pipeline(
     logger.info("[5/6] Scoring agent  [6/6] Building report")
     report = build_report(staged, llm_analysis, emotion_response)
 
+    logger.info("[+] Building engagement emotion payload for dashboard")
+    engagement_emotion_payload = build_engagement_emotion_payload(staged, emotion_response)
+
     logger.info("=" * 65)
     logger.info(
         "Done — score: %d/100 (%s) | flagged: %d | coverage: %s",
@@ -741,7 +807,8 @@ def run_full_pipeline(
     logger.info("=" * 65)
 
     return {
-        "enriched_segments": staged,
-        "llm_analysis":      llm_analysis,
-        "report":            report,
+        "enriched_segments":        staged,
+        "llm_analysis":             llm_analysis,
+        "report":                   report,
+        "engagement_emotion_payload": engagement_emotion_payload,
     }

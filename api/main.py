@@ -93,7 +93,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 # Root
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/")
+@app.get(
+    "/",
+    responses={
+        200: {"description": "API info and available endpoints returned successfully"},
+    },
+)
 async def root():
     """Lists all available endpoints."""
     return {
@@ -131,7 +136,14 @@ def _tmp_path(filename: str) -> Path:
 # Endpoint 1 — Transcription only (sync)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/transcribe-audio")
+@app.post(
+    "/transcribe-audio",
+    responses={
+        200: {"description": "Transcription completed — returns transcript text and speaker segments"},
+        400: {"description": "Bad request — uploaded file is empty or audio is invalid"},
+        500: {"description": "Internal transcription error — Soniox or server failure"},
+    },
+)
 async def transcribe_audio_endpoint(
     request: Request,
     file: UploadFile = File(...),
@@ -177,7 +189,13 @@ async def transcribe_audio_endpoint(
 # Endpoint 2 — Transcription only (streaming SSE)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/transcribe-audio-stream")
+@app.post(
+    "/transcribe-audio-stream",
+    responses={
+        200: {"description": "SSE stream opened — emits transcript_token, transcript_complete, or error events"},
+        400: {"description": "Bad request — uploaded file is empty"},
+    },
+)
 async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
     """
     Streaming transcription via Soniox WebSocket.
@@ -220,7 +238,15 @@ async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
 # Endpoint 3 — Full pipeline (sync)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/analyze-call")
+@app.post(
+    "/analyze-call",
+    responses={
+        200: {"description": "Full analysis completed — returns transcript, scores, report, lead classification, and report URLs"},
+        400: {"description": "Bad request — uploaded file is empty or input data is invalid"},
+        422: {"description": "Unprocessable — transcription returned no segments, cannot run analysis"},
+        500: {"description": "Internal server error — pipeline, scoring, or database failure"},
+    },
+)
 async def analyze_call_endpoint(
     request: Request,
     file: UploadFile = File(...),
@@ -232,13 +258,12 @@ async def analyze_call_endpoint(
         1.  Transcribe via Soniox → speaker segments + timestamps
         2.  run_full_pipeline() → emotions + stage + OpenAI analysis
         3.  score_transcript_main() → Empire rubric scoring + engagement curve
-        4.  score_gsquare() → GSquare SOP rubric scoring
-        5.  generate_report() → qualitative summaries
-        6.  classify_lead() → HOT / WARM / COLD
-        7.  Extract agent name
-        8.  Save all results to Supabase
-        9.  Generate + upload PDF + Excel reports
-        10. Refresh dashboard cache
+        4.  generate_report() → qualitative summaries
+        5.  classify_lead() → HOT / WARM / COLD
+        6.  Extract agent name
+        7.  Save all results to Supabase
+        8.  Generate + upload PDF + Excel reports
+        9.  Refresh dashboard cache
     """
     filename   = file.filename or f"audio_{uuid.uuid4().hex[:8]}"
     audio_path = _tmp_path(filename)
@@ -294,31 +319,49 @@ async def analyze_call_endpoint(
         except Exception as score_exc:
             logger.warning("Rubric scoring failed (non-fatal): %s", score_exc)
 
-        # ── Step 4: GSquare SOP rubric scoring ────────────────────────────
-        try:
-            from .gsquare_scoring import load_gsquare_rubric, score_gsquare
-            logger.info("Running GSquare scoring...")
-            rubric = load_gsquare_rubric()
-            gsquare_result = await asyncio.to_thread(
-                score_gsquare,
-                {
-                    "llm_analysis": result.get("llm_analysis", {}),
-                    "report":       result.get("report", {}),
-                },
-                rubric,
-                transcription_text,
-            )
-            result["gsquare_score"] = gsquare_result
-            logger.info(
-                "GSquare scoring done — %s/%s (%.1f%%)",
-                gsquare_result.get("total_score"),
-                gsquare_result.get("total_points"),
-                gsquare_result.get("percentage", 0),
-            )
-        except Exception as gsquare_exc:
-            logger.warning("GSquare scoring failed (non-fatal): %s", gsquare_exc)
+        # ── NEWLY ADDED: Fatal error override ─────────────────────────────
+        # Runs after Step 3 (outside the try block so it is safe even if scoring
+        # partially failed). Checks project_knowledge_accuracy for a 0 score and,
+        # if found, forces overall_score → 0 and grade → F so a fatal factual mistake
+        # by the agent is always reflected in their final score regardless of soft skills.
+        #
+        # Also extracts the structured fatal_errors_detail list from scoring_v2's
+        # new validation_notes format so each specific fatal error type is stored
+        # (wrong_pricing, wrong_project_name, wrong_plot_size, wrong_approval, wrong_location)
+        # and surfaced individually on the dashboard per agent per call.
+        if score_data:
+            fatal_triggered = False
+            fatal_errors_detail = []
 
-        # ── Step 5: Qualitative report ─────────────────────────────────────
+            for c in score_data.get("criteria_scores", []):
+                # Fixed typo from earlier attempt: "project_knowlege_accuracy" → correct spelling
+                if c.get("id") == "project_knowledge_accuracy" and c.get("points_awarded", 1) == 0:
+                    fatal_triggered = True
+                    # fatal_errors_detail is populated by compile_final_report() in scoring_v2.py
+                    # Each entry: {"type": str, "agent_said": str, "correct_value": str, "timestamp": str}
+                    fatal_errors_detail = c.get("fatal_errors_detail", [])
+                    break
+
+            if fatal_triggered:
+                result["report"]["agent_score"]["overall_score"]      = 0
+                result["report"]["agent_score"]["overall_grade"]       = "F"
+                result["report"]["agent_score"]["fatal_error"]         = True
+                # Store the full structured breakdown — which of the 5 fatal errors fired,
+                # what the agent said, what the correct value was, and at what timestamp.
+                result["report"]["agent_score"]["fatal_errors_detail"] = fatal_errors_detail
+                # Human-readable summary listing all fatal error types that were triggered
+                fatal_types = [e.get("type", "unknown") for e in fatal_errors_detail]
+                result["report"]["agent_score"]["fatal_reason"] = (
+                    f"project_knowledge_accuracy scored 0 — "
+                    f"fatal error(s) detected: {', '.join(fatal_types) if fatal_types else 'see validation_notes'}"
+                )
+                logger.warning(
+                    "Fatal error override triggered — overall score set to 0/F. "
+                    "Fatal types: %s",
+                    fatal_types,
+                )
+        # ── Step 4: Qualitative report ─────────────────────────────────────
+
         try:
             from .reporting import generate_report
             logger.info("Generating qualitative report...")
@@ -336,7 +379,7 @@ async def analyze_call_endpoint(
             logger.warning("Qualitative report generation failed (non-fatal): %s", report_exc)
             result["qualitative_report"] = None
 
-        # ── Step 6: Lead heat classification ──────────────────────────────
+        # ── Step 5: Lead heat classification ──────────────────────────────
         try:
             from .lead_classification import classify_lead
             logger.info("Classifying lead...")
@@ -355,14 +398,14 @@ async def analyze_call_endpoint(
             logger.warning("Lead classification failed (non-fatal): %s", lead_exc)
             result["lead_classification"] = None
 
-        # ── Step 7: Extract agent name ─────────────────────────────────────
+        # ── Step 6: Extract agent name ─────────────────────────────────────
         agent_name: Optional[str] = extract_agent_name(transcription_text)
         if agent_name:
             logger.info("Agent name extracted: '%s'", agent_name)
         else:
             logger.info("Agent name could not be extracted — call saved without agent link.")
 
-        # ── Step 8: Save to Supabase ───────────────────────────────────────
+        # ── Step 7: Save to Supabase ───────────────────────────────────────
         call_id: Optional[str] = None
         try:
             call_id = await asyncio.to_thread(
@@ -379,7 +422,7 @@ async def analyze_call_endpoint(
             logger.error("Supabase error type: %s", type(db_exc).__name__)
             logger.error("Supabase error detail: %s", str(db_exc))
 
-        # ── Step 9: Generate and upload PDF + Excel reports ────────────────
+        # ── Step 8: Generate and upload PDF + Excel reports ────────────────
         try:
             from .export_report import generate_and_upload_reports
             logger.info("Generating audit reports...")
@@ -394,7 +437,7 @@ async def analyze_call_endpoint(
             result["pdf_url"]   = None
             result["excel_url"] = None
 
-        # ── Step 10: Refresh dashboard cache ──────────────────────────────
+        # ── Step 9: Refresh dashboard cache ──────────────────────────────
         try:
             from .dashboard import build_cache
             loop = asyncio.get_event_loop()
@@ -424,39 +467,57 @@ async def analyze_call_endpoint(
 # Full dashboard endpoints are registered via dashboard_router above
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/dashboard/filter/score-range")
+@app.get(
+    "/dashboard/filter/score-range",
+    responses={
+        200: {"description": "Filtered calls returned — matched by overall score within given range"},
+        500: {"description": "Internal server error — cache read or filter failure"},
+    },
+)
 async def dashboard_filter_score_range(min_score: float = 0, max_score: float = 100):
     from .dashboard_cache import filter_by_score_range
     results = await asyncio.to_thread(filter_by_score_range, min_score, max_score)
     return JSONResponse(content={"count": len(results), "results": results})
 
 
-@app.get("/dashboard/filter/emotion")
+@app.get(
+    "/dashboard/filter/emotion",
+    responses={
+        200: {"description": "Filtered calls returned — matched by dominant emotion"},
+        500: {"description": "Internal server error — cache read or filter failure"},
+    },
+)
 async def dashboard_filter_emotion(emotion: str):
     from .dashboard_cache import filter_by_emotion
     results = await asyncio.to_thread(filter_by_emotion, emotion)
     return JSONResponse(content={"count": len(results), "results": results})
 
 
-@app.get("/dashboard/filter/failure-count")
+@app.get(
+    "/dashboard/filter/failure-count",
+    responses={
+        200: {"description": "Filtered calls returned — matched by minimum failure moment count"},
+        500: {"description": "Internal server error — cache read or filter failure"},
+    },
+)
 async def dashboard_filter_failure_count(count: int):
     from .dashboard_cache import filter_by_failure_count
     results = await asyncio.to_thread(filter_by_failure_count, count)
     return JSONResponse(content={"count": len(results), "results": results})
 
 
-@app.get("/dashboard/filter/criteria")
-async def dashboard_filter_criteria(criteria_id: str, level: str):
-    from .dashboard_cache import filter_by_criteria
-    results = await asyncio.to_thread(filter_by_criteria, criteria_id, level)
-    return JSONResponse(content={"count": len(results), "results": results})
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Endpoint 4 — Report + score stream
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/report-and-score-stream")
+@app.post(
+    "/report-and-score-stream",
+    responses={
+        200: {"description": "SSE stream opened — emits report_token, report_complete, score_complete, or error events"},
+        400: {"description": "Bad request — transcript body is empty"},
+    },
+)
 async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
     """
     Takes an already-transcribed call and streams report + scoring.
@@ -526,7 +587,14 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
 # Endpoint 5 — Score transcript only
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/score-transcript")
+@app.post(
+    "/score-transcript",
+    responses={
+        200: {"description": "Scoring completed — returns rubric scores, engagement curve, and grade"},
+        400: {"description": "Bad request — invalid transcript data or missing required field"},
+        500: {"description": "Internal scoring error — OpenAI or rubric evaluation failure"},
+    },
+)
 async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     """
     Score a transcript against the Empire rubric using OpenAI.
@@ -558,7 +626,14 @@ async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
 # Endpoint 6 — Export PDF + Excel audit pack
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/export-report/{call_id}")
+@app.post(
+    "/export-report/{call_id}",
+    responses={
+        200: {"description": "PDF and Excel audit reports generated and uploaded — returns download URLs"},
+        400: {"description": "Bad request — call_id is missing or not a valid UUID"},
+        500: {"description": "Internal server error — report generation or Supabase upload failure"},
+    },
+)
 async def export_report_endpoint(call_id: str):
     """
     Generate PDF + Excel audit pack for a call and upload to Supabase Storage.

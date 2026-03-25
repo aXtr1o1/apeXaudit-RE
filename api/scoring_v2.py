@@ -808,20 +808,43 @@ For EACH parameter, provide:
    - **WRONG**: "Agent greeted the customer" (no timestamp)
    - **CORRECT**: "[0:00 - 0:02] Agent: Good morning sir"
 
-5. **validation_notes** (string): For project_knowledge_accuracy parameter ONLY:
-   - List EVERY factual claim made by agent **WITH EXACT TIMESTAMP** and exact quote
-   - **TIMESTAMPS MANDATORY** for each claim: "Claim at [MM:SS - MM:SS]: 'exact quote'"
-   - Validate EACH claim against BOTH Ready Reckoner AND FAQ data (Correct ✓ / Incorrect ✗)
-   - Show exact values with timestamps: "Agent said 'Rs. 5500 per sq.ft.' **[2:30 - 2:33]** → INCORRECT (Should be Rs. 6000-6300 per Ready Reckoner)"
-   - For amenities, location details, schools/hospitals/IT hubs, use FAQ data for validation
-   - For pricing, plot sizes, approvals, land extent, use Ready Reckoner for validation
-   - Identify ALL discrepancies with detailed explanation and timestamps, indicating which source (Ready Reckoner or FAQ) was used
-   - **Format example**:
-     * "✓ Project name 'Adityaram Empire' **[1:15 - 1:17]** - CORRECT (per Ready Reckoner)"
-     * "✗ Pricing 'Rs. 5500/sq.ft.' **[2:30 - 2:33]** - INCORRECT (Should be Rs. 6000-6300 per Ready Reckoner)"
-     * "✓ Amenities '20+ world class amenities' **[3:10 - 3:12]** - CORRECT (per FAQ)"
-     * "✗ Location '5 mins from OMR' **[4:20 - 4:22]** - INCORRECT (Should be 3 mins per FAQ)"
-   - For other parameters, this can be empty string ""
+5. **validation_notes** (object | string):
+   # ── NEWLY ADDED: structured fatal error breakdown for project_knowledge_accuracy ──
+   # Instead of free text, return a structured object so the system can programmatically
+   # identify exactly which fatal error(s) caused a 0 score, log them per call, and
+   # display them individually on the dashboard per agent.
+   For project_knowledge_accuracy parameter ONLY, return a JSON OBJECT (not a string):
+   {{
+     "fatal_errors": [
+       {{
+         "type": "wrong_pricing" | "wrong_project_name" | "wrong_plot_size" | "wrong_approval" | "wrong_location",
+         "agent_said": "<exact verbatim quote from transcript>",
+         "correct_value": "<what the correct value should be per Ready Reckoner>",
+         "timestamp": "[MM:SS - MM:SS]"
+       }}
+     ],
+     "all_claims": [
+       {{
+         "claim": "<exact verbatim quote>",
+         "timestamp": "[MM:SS - MM:SS]",
+         "status": "correct" | "incorrect",
+         "source": "ready_reckoner" | "faq",
+         "note": "<brief explanation of why correct or incorrect>"
+       }}
+     ],
+     "summary": "<one sentence overall validation summary>"
+   }}
+   Rules for fatal_errors array:
+   - Only include entries where agent made a CRITICAL ERROR (one of the 5 fatal types)
+   - "wrong_pricing"      → agent quoted price outside Rs. 6000-6300 per sq.ft.
+   - "wrong_project_name" → agent mentioned a project name other than Adityaram Empire / Empire Phase 2
+   - "wrong_plot_size"    → agent stated minimum plot size below 617 sq.ft.
+   - "wrong_approval"     → agent stated wrong approval status (must be DTCP & RERA)
+   - "wrong_location"     → agent made a major location misrepresentation
+   - If NO fatal errors were made, fatal_errors must be an empty array []
+   - If multiple fatal errors were made, include ALL of them as separate entries
+   all_claims must list EVERY factual statement made by agent with correct/incorrect status.
+   For all other parameters, this must be an empty string "".
 
 # OUTPUT FORMAT
 
@@ -837,11 +860,39 @@ Respond with a single JSON object where each key is a parameter ID and each valu
       "[MM:SS - MM:SS] Speaker: quote",
       "[MM:SS - MM:SS] Speaker: quote"
     ],
-    "validation_notes": "<for project knowledge validation only>"
+    "validation_notes": ""
   }},
-  ...
+  "project_knowledge_accuracy": {{
+    "score": <integer 0 to max, or -1 for NA>,
+    "max_points": <integer>,
+    "rationale": "<comprehensive explanation with timestamps>",
+    "evidence": ["[MM:SS - MM:SS] Speaker: quote"],
+    "validation_notes": {{
+      "fatal_errors": [
+        {{
+          "type": "wrong_pricing",
+          "agent_said": "Rs. 5500 per sq.ft.",
+          "correct_value": "Rs. 6000-6300 per sq.ft.",
+          "timestamp": "[2:30 - 2:33]"
+        }}
+      ],
+      "all_claims": [
+        {{
+          "claim": "Adityaram Empire Phase 2",
+          "timestamp": "[1:15 - 1:17]",
+          "status": "correct",
+          "source": "ready_reckoner",
+          "note": "Correct project name"
+        }}
+      ],
+      "summary": "Agent made a critical pricing error. All other facts were correct."
+    }}
+  }}
 }}
 ```
+# ── NEWLY ADDED: validation_notes is now a structured object for project_knowledge_accuracy
+# and empty string "" for all other parameters. This enables programmatic extraction of
+# which specific fatal error(s) caused a 0 score — no more parsing free text.
 
 **Note on NA scoring:**
 - If a parameter is not applicable, set `"score": -1`
@@ -1003,6 +1054,16 @@ def compile_final_report(
             validation_notes = result.get('validation_notes', '')
             is_na = False
 
+            # ── NEWLY ADDED: extract structured fatal error detail from validation_notes ──
+            # validation_notes for project_knowledge_accuracy is now a dict (not a string).
+            # Pull out fatal_errors_detail so main.py can read individual fatal error types
+            # (wrong_pricing, wrong_project_name, wrong_plot_size, wrong_approval, wrong_location)
+            # without parsing free text. For all other parameters this will be an empty list.
+            fatal_errors_detail = []
+            if param_id == "project_knowledge_accuracy" and isinstance(validation_notes, dict):
+                fatal_errors_detail = validation_notes.get("fatal_errors", [])
+                # Keep validation_notes as-is (dict) — database.py will json.dumps it
+
             if param_score == -1:
                 logger.info(f"Parameter {param_id} marked as NA, awarding full {param_max} points")
                 param_score = param_max
@@ -1028,7 +1089,12 @@ def compile_final_report(
                 "evidence": evidence,
                 "validation_notes": validation_notes,
                 "response": "V2",
-                "is_na": is_na
+                "is_na": is_na,
+                # ── NEWLY ADDED: structured list of fatal errors for this parameter ──
+                # Populated only for project_knowledge_accuracy when score is 0.
+                # Each entry has: type, agent_said, correct_value, timestamp.
+                # Empty list for all other parameters or when no fatal errors occurred.
+                "fatal_errors_detail": fatal_errors_detail,
             }
 
             cat_details.append(param_detail)

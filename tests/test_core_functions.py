@@ -3,7 +3,7 @@ test_core_functions.py
 ======================
 Essential unit tests for core pipeline functions built before the dashboard.
 Covers: agent name extraction, agent DB operations, rubric scoring logic,
-        gsquare scoring, lead classification, stage tagging, emotion alignment.
+        lead classification, stage tagging, emotion alignment.
 
 Run with:
     pytest tests/test_core_functions.py -v
@@ -361,72 +361,3 @@ class TestLeadClassification:
         result = self._classify("")
         assert isinstance(result["reasoning"], str)
         assert len(result["reasoning"]) > 0
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# 6. GSQUARE SCORING
-# ═════════════════════════════════════════════════════════════════════════════
-
-class TestGSquareScoring:
-
-    @pytest.fixture
-    def rubric(self):
-        from api.gsquare_scoring import load_gsquare_rubric
-        return load_gsquare_rubric()
-
-    def test_rubric_loads_correctly(self, rubric):
-        assert "criteria" in rubric
-        assert len(rubric["criteria"]) == 11
-        assert rubric["total_points"] == 100
-
-    def test_score_returns_required_keys(self, rubric):
-        from api.gsquare_scoring import score_gsquare
-        with patch("api.gsquare_scoring._extract_signals_via_openai", return_value=None):
-            result = score_gsquare(
-                {"llm_analysis": MOCK_LLM_ANALYSIS, "report": MOCK_REPORT},
-                rubric,
-                MOCK_TRANSCRIPTION,
-            )
-        for key in ("total_score","total_points","percentage","criteria_scores",
-                    "dominant_emotion","failure_moment_count","emotional_insight_count"):
-            assert key in result
-
-    def test_score_in_valid_range(self, rubric):
-        from api.gsquare_scoring import score_gsquare
-        with patch("api.gsquare_scoring._extract_signals_via_openai", return_value=None):
-            result = score_gsquare(
-                {"llm_analysis": MOCK_LLM_ANALYSIS, "report": MOCK_REPORT},
-                rubric,
-                MOCK_TRANSCRIPTION,
-            )
-        assert 0 <= result["total_score"] <= 100
-
-    def test_angry_emotion_makes_professionalism_bad(self, rubric):
-        from api.gsquare_scoring import score_gsquare
-        angry_report = {**MOCK_REPORT,
-                        "emotion_analytics": {**MOCK_REPORT["emotion_analytics"],
-                                              "dominant_emotion": "angry"}}
-        with patch("api.gsquare_scoring._extract_signals_via_openai", return_value=None):
-            result = score_gsquare(
-                {"llm_analysis": MOCK_LLM_ANALYSIS, "report": angry_report},
-                rubric,
-                MOCK_TRANSCRIPTION,
-            )
-        prof = next(c for c in result["criteria_scores"] if c["id"] == "professionalism_tone")
-        assert prof["label"] == "Bad"
-        assert prof["score"] == 0
-
-    def test_invalid_rubric_raises(self):
-        from api.gsquare_scoring import score_gsquare
-        with pytest.raises(ValueError):
-            score_gsquare({}, {}, "")
-
-    def test_failure_moments_in_output(self, rubric):
-        from api.gsquare_scoring import score_gsquare
-        with patch("api.gsquare_scoring._extract_signals_via_openai", return_value=None):
-            result = score_gsquare(
-                {"llm_analysis": MOCK_LLM_ANALYSIS, "report": MOCK_REPORT},
-                rubric,
-                MOCK_TRANSCRIPTION,
-            )
-        assert result["failure_moment_count"] == len(MOCK_LLM_ANALYSIS["failure_moments"])

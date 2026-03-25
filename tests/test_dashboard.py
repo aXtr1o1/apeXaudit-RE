@@ -34,14 +34,6 @@ RECORD_HOT = {
     "lead_score":          80,
     "failure_count":       0,
     "emotional_insight_count": 2,
-    "gsquare_score": {
-        "total_score": 80,
-        "criteria_scores": [
-            {"id": "opening_greeting",   "label": "Good"},
-            {"id": "needs_budget",       "label": "Good"},
-            {"id": "objection_handling", "label": "Good"},
-        ],
-    },
 }
 
 RECORD_COLD = {
@@ -57,14 +49,6 @@ RECORD_COLD = {
     "lead_score":          15,
     "failure_count":       4,
     "emotional_insight_count": 1,
-    "gsquare_score": {
-        "total_score": 35,
-        "criteria_scores": [
-            {"id": "opening_greeting",   "label": "Bad"},
-            {"id": "needs_budget",       "label": "Neutral"},
-            {"id": "objection_handling", "label": "Bad"},
-        ],
-    },
 }
 
 RECORD_WARM = {
@@ -80,14 +64,6 @@ RECORD_WARM = {
     "lead_score":          50,
     "failure_count":       2,
     "emotional_insight_count": 3,
-    "gsquare_score": {
-        "total_score": 60,
-        "criteria_scores": [
-            {"id": "opening_greeting",   "label": "Good"},
-            {"id": "needs_budget",       "label": "Neutral"},
-            {"id": "objection_handling", "label": "Neutral"},
-        ],
-    },
 }
 
 
@@ -172,7 +148,8 @@ class TestLoadDashboardCache:
         with patch("api.dashboard.build_cache", side_effect=Exception("DB down")):
             from api.dashboard_cache import load_dashboard_cache
             result = load_dashboard_cache()
-        assert isinstance(result, dict)
+        # Must return an empty dict — not just any dict — when the DB is unavailable
+        assert result == {}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -226,38 +203,6 @@ class TestFilterByFailureCount:
         results = filter_by_failure_count(0)
         assert len(results) == 1
         assert results[0]["call_id"] == "call-hot-001"
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# 6. filter_by_criteria
-# ═════════════════════════════════════════════════════════════════════════════
-
-class TestFilterByCriteria:
-
-    def test_good_label_matches(self):
-        _seed(RECORD_HOT, RECORD_COLD, RECORD_WARM)
-        from api.dashboard_cache import filter_by_criteria
-        ids = [r["call_id"] for r in filter_by_criteria("opening_greeting", "Good")]
-        assert "call-hot-001"  in ids
-        assert "call-warm-003" in ids
-        assert "call-cold-002" not in ids
-
-    def test_bad_label_matches(self):
-        _seed(RECORD_HOT, RECORD_COLD)
-        from api.dashboard_cache import filter_by_criteria
-        results = filter_by_criteria("opening_greeting", "Bad")
-        assert len(results) == 1
-        assert results[0]["call_id"] == "call-cold-002"
-
-    def test_unknown_criteria_returns_empty(self):
-        _seed(RECORD_HOT, RECORD_COLD)
-        from api.dashboard_cache import filter_by_criteria
-        assert filter_by_criteria("nonexistent_param", "Good") == []
-
-    def test_null_gsquare_score_skipped(self):
-        _seed({**RECORD_HOT, "gsquare_score": None})
-        from api.dashboard_cache import filter_by_criteria
-        assert filter_by_criteria("opening_greeting", "Good") == []
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -346,4 +291,30 @@ class TestStatusCodes:
         with patch("api.export_report.generate_and_upload_reports",
                    side_effect=Exception("upload failed")):
             resp = client.post("/export-report/00000000-0000-0000-0000-000000000000")
+        assert resp.status_code == 500
+
+    def test_dashboard_overview_db_down_returns_503(self, client):
+        """
+        When the DB is unavailable the cache cannot be built.
+        /dashboard/overview must return 503, not a 200 with empty/stale data
+        and not a raw 500 that leaks internals.
+        """
+        with patch("api.dashboard.build_cache", side_effect=ConnectionError("DB down")), \
+             patch("api.dashboard._cache", {"data": None, "last_updated": None, "is_building": False}):
+            resp = client.get("/dashboard/overview")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert "detail" in body
+
+    def test_dashboard_filter_score_range_db_down_returns_500(self, client):
+        """
+        Legacy filter endpoints read from dashboard_cache.
+        A DB failure during cache load must surface as 500, not silently
+        return an empty result set with a 200.
+        """
+        with patch(
+            "api.dashboard_cache.filter_by_score_range",
+            side_effect=Exception("DB down"),
+        ):
+            resp = client.get("/dashboard/filter/score-range?min_score=0&max_score=100")
         assert resp.status_code == 500

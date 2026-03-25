@@ -12,7 +12,7 @@ Tables written to:
     failure_moments     → one row per failure moment
     emotional_insights  → one row per emotional insight
     emotion_analytics   → one row per call (emotion distribution summary)
-    rubric_scores       → one row per rubric parameter (empire + gsquare scoring detail)
+    rubric_scores       → one row per rubric parameter (empire scoring detail)
 
 Entry points:
     extract_agent_name(transcription)                    → extracts name from transcript
@@ -458,12 +458,10 @@ def save_emotion_analytics(
 def save_rubric_scores(
     call_analysis_id: str,
     score_data: Optional[Dict[str, Any]],
-    gsquare_score: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
     Insert per-parameter rubric scoring detail into rubric_scores table.
-    Currently saves Empire rubric scores only.
-    GSquare scores are returned in the API response but not persisted separately.
+    Saves Empire rubric scores only.
     """
     if not score_data:
         logger.info("No rubric score data to save for analysis %s", call_analysis_id)
@@ -517,7 +515,7 @@ def save_full_pipeline_result(
         6. failure_moments    → linked to call_analysis_id
         7. emotional_insights → linked to call_analysis_id
         8. emotion_analytics  → linked to call_analysis_id
-        9. rubric_scores      → linked to call_analysis_id (empire + gsquare)
+        9. rubric_scores      → linked to call_analysis_id (empire scoring)
 
     After all saves, updates the in-memory dashboard cache incrementally
     so the dashboard reflects the new call immediately without a full reload.
@@ -597,11 +595,10 @@ def save_full_pipeline_result(
             emotion_analytics=report.get("emotion_analytics", {}),
         )
 
-        # 9 — Save rubric scores (both Empire and GSquare into same table)
+        # 9 — Save rubric scores (Empire only)
         save_rubric_scores(
             call_analysis_id=call_analysis_id,
             score_data=result.get("score_data"),
-            gsquare_score=result.get("gsquare_score"),
         )
 
         logger.info(
@@ -618,7 +615,6 @@ def save_full_pipeline_result(
         try:
             from .dashboard_cache import update_cache_on_new_call
             lead = result.get("lead_classification") or {}
-            gsquare = result.get("gsquare_score") or {}
             update_cache_on_new_call({
                 "call_id":               call_id,
                 "audio_filename":        audio_filename,
@@ -632,7 +628,6 @@ def save_full_pipeline_result(
                 "lead_score":            lead.get("score"),
                 "failure_count":         len(llm_analysis.get("failure_moments", [])),
                 "emotional_insight_count": len(llm_analysis.get("emotional_insights", [])),
-                "gsquare_score":         gsquare,
                 "analysis_id":           call_analysis_id,
             })
             logger.info("Dashboard cache updated incrementally for call_id=%s", call_id)
