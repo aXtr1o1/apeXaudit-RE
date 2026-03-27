@@ -4,13 +4,15 @@ Configuration settings for the API.
 
 import os
 from dotenv import load_dotenv
-
+import logging
 # Load environment variables
 load_dotenv(override=True)
-
+logger = logging.getLogger(__name__)
 # Soniox API configuration (used for transcription throughout the system)
 # Set SONIOX_API_KEY in your environment or .env file.
 SONIOX_API_KEY = os.getenv("SONIOX_API_KEY")
+SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
+SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
 
 # Base URL for Soniox speech-to-text API.
 SONIOX_API_BASE_URL = os.getenv("SONIOX_API_BASE_URL", "https://api.soniox.com")
@@ -31,4 +33,3 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Default to gpt-4o-min
 
 # For backward compatibility, also check OPENAI_API_KEY
 OPENAI_API_KEY = AZURE_KEY or os.getenv("OPENAI_API_KEY")
-

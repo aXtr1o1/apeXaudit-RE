@@ -1010,6 +1010,7 @@ def score_transcript_v2(
         logger.info(f"OpenAI response received, length: {len(result_text)}")
 
         scoring_results = json.loads(result_text)
+        print(scoring_results)
         return scoring_results
 
     except json.JSONDecodeError as e:

@@ -33,7 +33,7 @@ from api.database import get_supabase
 import json
 import os
 from openai import OpenAI
-
+from .config import OPENAI_API_KEY, AZURE_ENDPOINT, OPENAI_MODEL
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -49,9 +49,9 @@ _503 = {503: {"description": "Service unavailable — cache is empty or not yet 
 # OpenAI config — used by engagement drop analyser
 # ─────────────────────────────────────────────────────────────────────────────
 
-_OPENAI_API_KEY: str  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY", "")
-_OPENAI_BASE_URL: str = os.getenv("AZURE_ENDPOINT", "https://api.openai.com/v1")
-_OPENAI_MODEL: str    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+_OPENAI_API_KEY: str  = OPENAI_API_KEY
+_OPENAI_BASE_URL: str = AZURE_ENDPOINT
+_OPENAI_MODEL: str    = OPENAI_MODEL
 
 
 def _call_openai_engagement_analysis(

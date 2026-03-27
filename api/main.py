@@ -400,9 +400,14 @@ async def analyze_call_endpoint(
             result["lead_classification"] = None
 
         # ── Step 6: Extract agent name ─────────────────────────────────────
-        agent_name: Optional[str] = extract_agent_name(transcription_text)
+        name_payload = extract_agent_name(transcription_text, filename)
+        agent_name: Optional[str] = name_payload.get("agent_name")
         if agent_name:
-            logger.info("Agent name extracted: '%s'", agent_name)
+            logger.info(
+                "Agent name extracted: '%s' (client: '%s')",
+                agent_name,
+                name_payload.get("client_name"),
+            )
         else:
             logger.info("Agent name could not be extracted — call saved without agent link.")
 
