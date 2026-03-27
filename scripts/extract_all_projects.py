@@ -26,7 +26,7 @@ def extract_pdf_text(pdf_path):
         return {"status": "success", "pages": text_content, "total_pages": len(text_content)}
     except ImportError:
         try:
-            import pdfplumber
+            import pdfplumber 
             with pdfplumber.open(pdf_path) as pdf:
                 text_content = []
                 for page_num, page in enumerate(pdf.pages, 1):
