@@ -18,7 +18,7 @@ from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
 from .reporting import generate_report
-
+from .scoring_v2 import score_transcript_main
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -282,7 +282,7 @@ async def score_transcript_endpoint(transcript_data: Dict[str, Any]):
     
     try:
         # Use V2 scoring system (default)
-        from .scoring_v2 import score_transcript_main
+        
         score_result = score_transcript_main(transcript_data)
         
         return JSONResponse(content=score_result)

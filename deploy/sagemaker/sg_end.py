@@ -3,7 +3,7 @@ import boto3
 
 region = "ap-south-1"
 sm_client = boto3.client("sagemaker", region_name=region)
-model_name = "emotion-model-013433"
+model_name = "emotion-model-123556"
 endpoint_config_name = "emotion-config-v1"
 
 sm_client.create_endpoint_config(

@@ -9,7 +9,7 @@ runtime = boto3.client("runtime.sagemaker",
      aws_access_key_id=ACCESS_KEY,
     aws_secret_access_key=SECRET_KEY)
 
-with open("test.wav", "rb") as f:
+with open("C:/Users/praga/Downloads/AudioTTS/116_288045_000003_000000.wav", "rb") as f:
     audio_bytes = f.read()
 
 payload = base64.b64encode(audio_bytes).decode()
