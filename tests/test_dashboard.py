@@ -30,7 +30,7 @@ RECORD_HOT = {
     "overall_score":       85,
     "overall_grade":       "A",
     "dominant_emotion":    "happy",
-    "lead_classification": "HOT",
+    "lead_classification": "HOT", 
     "lead_score":          80,
     "failure_count":       0,
     "emotional_insight_count": 2,

@@ -470,70 +470,70 @@ def _extract_parameters() -> Dict[str, Any]:
         })
     agents_summary.sort(key=lambda x: -x["avg_score"])
 
-    # ── Aggregate: top failing rubric parameters ───────────────────────────
-    param_stats: Dict[str, Dict] = {}
-    for rs in rubric_scores:
-        pid  = rs.get("parameter_id") or ""
-        pname = rs.get("parameter_name") or pid
-        pct  = float(rs.get("percentage") or 0)
-        is_na = rs.get("is_na") or False
+    # # ── Aggregate: top failing rubric parameters ───────────────────────────
+    # param_stats: Dict[str, Dict] = {}
+    # for rs in rubric_scores:
+    #     pid  = rs.get("parameter_id") or ""
+    #     pname = rs.get("parameter_name") or pid
+    #     pct  = float(rs.get("percentage") or 0)
+    #     is_na = rs.get("is_na") or False
 
-        if pid not in param_stats:
-            param_stats[pid] = {
-                "parameter_id":   pid,
-                "parameter_name": pname,
-                "occurrences":    0,
-                "zero_scores":    0,
-                "percentages":    [],
-                "fatal_errors":   0,
-            }
+    #     if pid not in param_stats:
+    #         param_stats[pid] = {
+    #             "parameter_id":   pid,
+    #             "parameter_name": pname,
+    #             "occurrences":    0,
+    #             "zero_scores":    0,
+    #             "percentages":    [],
+    #             "fatal_errors":   0,
+    #         }
 
-        p = param_stats[pid]
-        if not is_na:
-            p["occurrences"] += 1
-            p["percentages"].append(pct)
-            if pct == 0:
-                p["zero_scores"] += 1
+    #     p = param_stats[pid]
+    #     if not is_na:
+    #         p["occurrences"] += 1
+    #         p["percentages"].append(pct)
+    #         if pct == 0:
+    #             p["zero_scores"] += 1
 
-            # Fatal error = project knowledge accuracy with 0 score
-            if pid == "project_knowledge_accuracy" and pct == 0:
-                p["fatal_errors"] += 1
-                # Track which sub-condition caused the fatal (from validation_notes)
-                notes = (rs.get("validation_notes") or "").lower()
-                subtypes = p.setdefault("fatal_subtypes", {
-                    "wrong_project_name": 0,
-                    "wrong_pricing":      0,
-                    "wrong_plot_size":    0,
-                    "wrong_approval":     0,
-                    "wrong_location":     0,
-                })
-                if any(w in notes for w in ["project name", "wrong project"]):
-                    subtypes["wrong_project_name"] += 1
-                if any(w in notes for w in ["pricing", "price", "per sq", "per sqft", "rs."]):
-                    subtypes["wrong_pricing"] += 1
-                if any(w in notes for w in ["plot size", "minimum", "sq.ft", "617", "671"]):
-                    subtypes["wrong_plot_size"] += 1
-                if any(w in notes for w in ["approval", "dtcp", "rera"]):
-                    subtypes["wrong_approval"] += 1
-                if any(w in notes for w in ["location", "kelambakkam", "omr"]):
-                    subtypes["wrong_location"] += 1
+    #         # Fatal error = project knowledge accuracy with 0 score
+    #         if pid == "project_knowledge_accuracy" and pct == 0:
+    #             p["fatal_errors"] += 1
+    #             # Track which sub-condition caused the fatal (from validation_notes)
+    #             notes = (rs.get("validation_notes") or "").lower()
+    #             subtypes = p.setdefault("fatal_subtypes", {
+    #                 "wrong_project_name": 0,
+    #                 "wrong_pricing":      0,
+    #                 "wrong_plot_size":    0,
+    #                 "wrong_approval":     0,
+    #                 "wrong_location":     0,
+    #             })
+    #             if any(w in notes for w in ["project name", "wrong project"]):
+    #                 subtypes["wrong_project_name"] += 1
+    #             if any(w in notes for w in ["pricing", "price", "per sq", "per sqft", "rs."]):
+    #                 subtypes["wrong_pricing"] += 1
+    #             if any(w in notes for w in ["plot size", "minimum", "sq.ft", "617", "671"]):
+    #                 subtypes["wrong_plot_size"] += 1
+    #             if any(w in notes for w in ["approval", "dtcp", "rera"]):
+    #                 subtypes["wrong_approval"] += 1
+    #             if any(w in notes for w in ["location", "kelambakkam", "omr"]):
+    #                 subtypes["wrong_location"] += 1
 
-    failing_params = []
-    for pid, p in param_stats.items():
-        if p["occurrences"] > 0:
-            avg_pct = round(sum(p["percentages"]) / len(p["percentages"]), 1)
-            fail_rate = round((p["zero_scores"] / p["occurrences"]) * 100, 1)
-            failing_params.append({
-                "parameter_id":   p["parameter_id"],
-                "parameter_name": p["parameter_name"],
-                "occurrences":    p["occurrences"],
-                "avg_score_pct":  avg_pct,
-                "zero_score_count": p["zero_scores"],
-                "fail_rate_pct":  fail_rate,
-                "fatal_errors":   p["fatal_errors"],
-                "fatal_subtypes": p.get("fatal_subtypes", {}),
-            })
-    failing_params.sort(key=lambda x: -x["fail_rate_pct"])
+    # failing_params = []
+    # for pid, p in param_stats.items():
+    #     if p["occurrences"] > 0:
+    #         avg_pct = round(sum(p["percentages"]) / len(p["percentages"]), 1)
+    #         fail_rate = round((p["zero_scores"] / p["occurrences"]) * 100, 1)
+    #         failing_params.append({
+    #             "parameter_id":   p["parameter_id"],
+    #             "parameter_name": p["parameter_name"],
+    #             "occurrences":    p["occurrences"],
+    #             "avg_score_pct":  avg_pct,
+    #             "zero_score_count": p["zero_scores"],
+    #             "fail_rate_pct":  fail_rate,
+    #             "fatal_errors":   p["fatal_errors"],
+    #             "fatal_subtypes": p.get("fatal_subtypes", {}),
+    #         })
+    # failing_params.sort(key=lambda x: -x["fail_rate_pct"])
 
     # ── Aggregate: fatal errors (pricing/fact violations) ─────────────────
     

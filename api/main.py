@@ -128,6 +128,7 @@ def _sse_message(event: str, data: Dict[str, Any]) -> str:
 def _tmp_path(filename: str) -> Path:
     """Return a path inside .tmp_audio/, creating the directory if needed."""
     tmp = Path(".tmp_audio")
+    
     tmp.mkdir(parents=True, exist_ok=True)
     return tmp / filename
 

@@ -55,6 +55,7 @@ def _build_report_prompt(transcript_data: Dict[str, Any], score_data: Dict[str, 
         )
     segments_text = "\n".join(segments_lines) if segments_lines else "Not available"
 
+ 
     scoring_block = ""
     if isinstance(score_data, dict) and score_data:
         scoring_block = f"""

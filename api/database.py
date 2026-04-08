@@ -262,20 +262,39 @@ def save_call(
 
 def save_segments(
     call_id: str,
-    enriched_segments: List[Dict[str, Any]],
+    enriched_segments: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
     """
     Insert all enriched transcript segments into call_segments table.
     One row per segment.
     """
+  
+
     if not enriched_segments:
         logger.warning("save_segments: no segments to save for call %s", call_id)
         return
 
     db = get_supabase()
 
-    rows = [
-        {
+    # rows = [
+    #     {
+    #         "call_id":        call_id,
+    #         "speaker":        seg.get("speaker", "Unknown"),
+    #         "start_time":     seg.get("start_time", 0.0),
+    #         "end_time":       seg.get("end_time", 0.0),
+    #         "duration":       seg.get("duration", 0.0),
+    #         "text":           seg.get("text", ""),
+    #         "emotion":        seg.get("emotion", "neutral"),
+    #         "emotion_source": seg.get("emotion_source", "fallback"),
+    #         "stage":          seg.get("stage", "start"),
+    #     }
+    #     for seg in enriched_segments
+    # ]
+    rows = []
+   
+    for seg in enriched_segments:
+        
+        row = {
             "call_id":        call_id,
             "speaker":        seg.get("speaker", "Unknown"),
             "start_time":     seg.get("start_time", 0.0),
@@ -286,9 +305,12 @@ def save_segments(
             "emotion_source": seg.get("emotion_source", "fallback"),
             "stage":          seg.get("stage", "start"),
         }
-        for seg in enriched_segments
-    ]
+        rows.append(row)
 
+        
+        
+    # db.table("call_segments").insert(rows).execute()
+    # logger.info("Saved %d segments → call_segments (call_id: %s)", len(enriched_segments), call_id)
     db.table("call_segments").insert(rows).execute()
     logger.info("Saved %d segments → call_segments (call_id: %s)", len(rows), call_id)
 
