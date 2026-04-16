@@ -314,7 +314,9 @@ export default function App() {
   const streamingSpeakerMapRef = useRef({}); // raw id -> "Speaker 1" / "Speaker 2" (stable during stream)
   const [reportScoreStatus, setReportScoreStatus] = useState('idle'); // idle | scoring | reporting | done | error
   const [reportStreamingText, setReportStreamingText] = useState(''); // report text while streaming
-
+  const [agentName, setAgentName] = useState('');
+  const [clientName, setClientName] = useState('');
+  const [hasNames, setHasNames] = useState(false);
   // Hide header when scrolling down, show when scrolling up / at top
   useEffect(() => {
     let lastScrollY = window.scrollY;
@@ -464,6 +466,9 @@ export default function App() {
           speaker_segments: data.speaker_segments || [],
           duration: data.duration,
           speaker_count: data.speaker_count,
+          agent_name: setAgentName(data.agent_name || ''),
+          client_name: setClientName(data.client_name || ''),
+          has_names: setHasNames(data.agent_name || data.client_name || false),
           metadata: data.metadata,
         });
         setStreamingSegments([]);
@@ -795,7 +800,20 @@ export default function App() {
               </Card>
             </div>
             <div className="col-span-8">
+              
               <Card title="Interactive Transcript" badge={streamingSegments.length > 0 || streamingPendingSegment ? 'LIVE' : 'SYNCED'} icon={Waves}>
+              {hasNames && (
+  <div className="mb-4 grid grid-cols-2 gap-3">
+    <div className="border-2 border-black bg-[#F8F8F8] px-3 py-2">
+      <p className="text-[9px] font-black uppercase tracking-[0.15em] text-[#4D4D4D]">Agent Name</p>
+      <p className="text-xs font-black text-black mt-1">{agentName}</p>
+    </div>
+    <div className="border-2 border-black bg-[#F8F8F8] px-3 py-2">
+      <p className="text-[9px] font-black uppercase tracking-[0.15em] text-[#4D4D4D]">Client Name</p>
+      <p className="text-xs font-black text-black mt-1">{clientName}</p>
+    </div>
+  </div>
+)}
                 <div className="h-[500px] overflow-y-auto pr-4 custom-scrollbar">
                   {(streamingSegments.length > 0 || streamingPendingSegment) ? (
                     <div className="space-y-8">
@@ -1459,6 +1477,9 @@ export default function App() {
                   onChange={(e) => {
                     const f = e.target.files[0];
                     if (f) handleFileSelect(f);
+                    setAgentName('');
+                    setClientName('');
+                    setHasNames(false);
                   }}
                   className="hidden"
                 />

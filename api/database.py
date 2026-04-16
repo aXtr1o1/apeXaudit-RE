@@ -29,11 +29,11 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional
-
+import uuid
 from supabase import Client, create_client
-
+from .config import SUPABASE_URL, SUPABASE_KEY, AZURE_KEY, AZURE_ENDPOINT, OPENAI_MODEL
 logger = logging.getLogger(__name__)
-
+from openai import OpenAI
 from dotenv import load_dotenv
 load_dotenv(override=True)
 
@@ -41,9 +41,6 @@ load_dotenv(override=True)
 # ─────────────────────────────────────────────────────────────────────────────
 # Config
 # ─────────────────────────────────────────────────────────────────────────────
-
-SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY: str = os.getenv("SUPABASE_SERVICE_KEY", "")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -59,9 +56,10 @@ def get_supabase() -> Client:
     Initialised once on first call, reused after that.
     """
     global _client
+   
     if _client is None:
-        url = os.getenv("SUPABASE_URL", "")
-        key = os.getenv("SUPABASE_SERVICE_KEY", "")
+        url = SUPABASE_URL
+        key = SUPABASE_KEY
         if not url or not key:
             raise ValueError(
                 "SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in .env"
@@ -73,39 +71,9 @@ def get_supabase() -> Client:
     return _client
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Agent name extraction
-# ─────────────────────────────────────────────────────────────────────────────
-
-_GREETING_PATTERNS = [
-    r"this\s+is\s+([A-Za-z]{3,20})\s+(?:here\s+)?from",
-    r"([A-Za-z]{3,20})\s+here\s+from",
-    r"([A-Za-z]{3,20})\s+(?:speaking|calling)\s+from",
-    r"(?:my\s+)?name\s+is\s+([A-Za-z]{3,20})",
-    r"i\s+am\s+([A-Za-z]{3,20})\s+(?:from|calling)",
-    r"i'm\s+([A-Za-z]{3,20})\s+(?:from|calling)",
-    r"this\s+is\s+([A-Za-z]{3,20})[,.\s]",
-    r"\(([A-Za-z]{3,20})\)\s+from",
-    r"myself\s+([A-Za-z]{3,20})\s+(?:from|calling|here)",
-    r"(?:am|is)\s+([A-Za-z]{3,20})\s+from\s+aditya",
-    r"(?:am|is)\s+([A-Za-z]{3,20})\s+from\s+adityaram",
-]
-
-_FALSE_POSITIVES = {
-    "sir", "madam", "mam", "from", "the", "our", "you", "your",
-    "this", "here", "calling", "speaking", "property", "real",
-    "good", "morning", "afternoon", "evening", "hello", "hi",
-}
-
-_KNOWN_AGENT_NAMES = [
-    "Uma", "Lakshmi", "Priya", "Ravi", "Karthik", "Loshini",
-    "Johara", "Hemachandhana", "Divya", "Deepa", "Kavitha",
-    "Santhosh", "Rajesh", "Anitha", "Meena", "Pooja", "Sudha",
-    "Ramya", "Nithya", "Sowmya", "Harini", "Pavithra", "Vignesh",
-]
 
 
-def extract_agent_name(transcription: str) -> Optional[str]:
+def extract_agent_name(transcription: str, audio_filename: str = "") -> Dict[str, str]:
     """
     Extract the agent's name from the call transcript.
 
@@ -113,68 +81,99 @@ def extract_agent_name(transcription: str) -> Optional[str]:
     Strategy 2: Regex patterns against first 600 chars.
     Strategy 3: Known agent names list.
     """
+    
+    logger.info("extract_agent_name: audio_filename: %s", audio_filename)
     if not transcription or not transcription.strip():
         logger.warning("extract_agent_name: empty transcription provided.")
-        return None
+        return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"}
 
-    opening = transcription[:600]
+    opening = transcription
 
     # ── Strategy 1: OpenAI ────────────────────────────────────────────────
     try:
-        from openai import OpenAI
-        api_key  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY")
-        endpoint = os.getenv("AZURE_ENDPOINT")
-        model    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
-        if api_key:
-            client = OpenAI(api_key=api_key, base_url=endpoint)
+        
+        
+        logger.info("AZURE_KEY: %s", AZURE_KEY)
+        if AZURE_KEY:
+            client = OpenAI(api_key=AZURE_KEY, base_url=AZURE_ENDPOINT)
             response = client.chat.completions.create(
-                model=model,
+                model=OPENAI_MODEL,
                 messages=[
                     {
                         "role": "system",
                         "content": (
-                            "You extract the sales agent's first name from the opening of a call transcript. "
-                            "The agent always introduces themselves at the start. "
-                            "Return ONLY the agent's first name as a single word with no punctuation. "
-                            "If the name is in Tamil or another language, transliterate it to English letters. "
-                            "If you cannot find a name, return exactly: UNKNOWN"
+                            "You are an information extraction engine for call transcripts.\n"
+                            "Task: extract exactly two first names: one for the sales agent and one for the client.\n"
+                            "Infer roles from speech cues (agent usually greets, introduces company/project, asks qualification questions).\n"
+                            "Either speaker may introduce first; do not assume speaker order.\n"
+                            "If the audio filename is provided then it may be name of the agent if it makes meaningful sense to the transcript.\n"
+                            "Use transcript evidence first. Use audio filename only as a weak hint if transcript is ambiguous.\n"
+                            "Normalize output to English letters (transliterate Tamil names when needed).\n"
+                            "The conversation may be in Tamil or English or a mix of both. Analyze the conversation and extract the names.\n"
+                            "If the conversation is in Tamil, then the names should be in English. If the conversation is in English, then the names should be in English.\n"
+                            "If the conversation is a mix of both, then the names should be in English.\n"
+                            "Return strict JSON only, with no markdown and no extra text.\n"
+                            "Output schema must be exactly: {\"Agent Name\":\"<name-agent>\",\"Client Name\":\"<name-client>\"}"
                         ),
                     },
                     {
                         "role": "user",
-                        "content": f"Extract the agent's name from this call opening:\n\n{opening}",
+                        "content": f"""
+                            Extract both speaker names from this call opening:
+                            ---
+                            {opening}
+                            ---
+                            Audio filename hint: {audio_filename}
+
+                            Rules:
+                            1) Return ONLY valid JSON object with keys exactly "Agent Name" and "Client Name".
+                            2) Values must be single first names in English letters.
+                            3) Do not add labels, explanation, backticks, or markdown.
+                            4) If uncertain between two names, choose the most likely one from introduction lines.
+
+                            Example valid output:
+                            {{"Agent Name":"Ravi","Client Name":"Kumar"}}
+                        """
                     },
                 ],
                 temperature=0.0,
-                max_tokens=10,
+                max_tokens=80,
             )
-            name = response.choices[0].message.content.strip().strip(".")
-            if name and name.upper() != "UNKNOWN" and len(name) >= 2:
-                logger.info("Extracted agent name via OpenAI: '%s'", name)
-                return name.title()
+            response_content = response.choices[0].message.content.strip().replace("```json", "").replace("```", "")
+            logger.info("OpenAI response: %s", response_content)
+            response_content = json.loads(response_content)
+            if not isinstance(response_content,dict):
+                logger.warning("OpenAI response is not a dictionary, falling back to UUID: '%s', '%s'", f"Agent_{uuid.uuid4().hex[:8]}", f"Client_{uuid.uuid4().hex[:8]}")
+                return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"}
+            
+
+            agent_name = response_content.get("Agent Name", f"Agent_{uuid.uuid4().hex[:8]}")
+            client_name = response_content.get("Client Name", f"Client_{uuid.uuid4().hex[:8]}")
+            
+            if agent_name and client_name:
+                if agent_name and len(agent_name) >= 2:
+                    logger.info("Extracted agent name via OpenAI: '%s'", agent_name)
+                    agent_name = agent_name.title()
+                else:
+                    logger.warning("Agent name not found, falling back to UUID: '%s'", agent_name)
+                    agent_name = f"Agent_{uuid.uuid4().hex[:8]}"    
+                if client_name and len(client_name) >= 2:
+                    logger.info("Extracted client name via OpenAI: '%s'", client_name)
+                    client_name = client_name.title()
+                else:
+                    logger.warning("Client name not found, falling back to UUID: '%s'", client_name)
+                    client_name = f"Client_{uuid.uuid4().hex[:8]}"
+                return {"agent_name": agent_name, "client_name": client_name}  
+            else:
+                logger.warning("Agent and client name not found, falling back to UUID if condition : '%s', '%s'", f"Agent_{uuid.uuid4().hex[:8]}", f"Client_{uuid.uuid4().hex[:8]}")
+                return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"} 
+        else:
+            logger.warning("OpenAI client not available ")
+            return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"}
     except Exception as e:
-        logger.warning("OpenAI agent name extraction failed, falling back to regex: %s", e)
-
-    # ── Strategy 2: Regex ─────────────────────────────────────────────────
-    for pattern in _GREETING_PATTERNS:
-        match = re.search(pattern, opening, re.IGNORECASE)
-        if match:
-            name = match.group(1).strip().title()
-            if name.lower() not in _FALSE_POSITIVES and len(name) >= 3:
-                logger.info("Extracted agent name via regex: '%s'", name)
-                return name
-
-    # ── Strategy 3: Known names ───────────────────────────────────────────
-    opening_lower = opening[:300].lower()
-    for name in _KNOWN_AGENT_NAMES:
-        if name.lower() in opening_lower:
-            logger.info("Extracted agent name from known list: '%s'", name)
-            return name
-
-    logger.info("Could not extract agent name from transcript opening.")
-    return None
-
+        logger.warning("Error in extract_agent_name: %s", e)
+        logger.warning("Agent and client name not found, falling back to UUID outer If condition: '%s', '%s'", f"Agent_{uuid.uuid4().hex[:8]}", f"Client_{uuid.uuid4().hex[:8]}")
+        return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Agent helpers
@@ -563,11 +562,12 @@ def save_full_pipeline_result(
         # 1 — Resolve agent name
         resolved_name = agent_name
         if not resolved_name:
-            resolved_name = extract_agent_name(transcription)
+            names = extract_agent_name(transcription, audio_filename)
+            resolved_name = names.get("agent_name")
 
         agent_id: Optional[str] = None
         if resolved_name:
-            agent_id = get_or_create_agent(resolved_name)
+            agent_id = get_or_create_agent(str(resolved_name))
         else:
             logger.warning(
                 "Could not determine agent name for %s — "
@@ -665,3 +665,43 @@ def save_full_pipeline_result(
             audio_filename, exc,
         )
         raise
+
+
+
+def save_transcription_record(
+        audio_filename: str,
+        agent_id: str,
+        transcription: str,
+        speaker_segments: List[Dict[str, Any]],
+        duration_seconds: Optional[float],
+        speaker_count: Optional[int],
+        agent_name: str,
+        client_name: str,
+        extraction_status: str="success",
+        extraction_source: Optional[str]= "openai",
+        model_name: Optional[str]= None,
+        metadata: Optional[Dict[str, Any]]= None,) -> Dict:
+
+    db= get_supabase()
+    transcription_already_exists = db.table("call_transcriptions").select("id").eq("transcription", transcription).execute()
+    if transcription_already_exists.data:
+        logger.info("Transcription already exists for this call with ID: %s", transcription_already_exists.data[0]["id"])
+        return {"status": "success", "message": "Transcription already exists for this call with ID: %s", "Call_Seg_Id":transcription_already_exists.data[0]["id"]}
+    else:
+        row = {
+            "audio_filename": audio_filename,
+            "agent_id": agent_id,
+            "transcription": transcription,
+            "speaker_segments": speaker_segments,
+            "duration_seconds": duration_seconds,
+            "speaker_count": speaker_count,
+            "agent_name": agent_name,
+            "client_name": client_name,
+            "extraction_status": extraction_status,
+            "extraction_source": extraction_source,
+            "model_name": model_name,
+            "metadata": metadata,
+        }
+        inserted_id = db.table("call_transcriptions").insert(row).execute()
+        logger.info("Transcription Record Saved Successfully with ID: %s", inserted_id)
+        return {"status": "success", "message": "Transcription record saved successfully","Call_Seg_Id":inserted_id}

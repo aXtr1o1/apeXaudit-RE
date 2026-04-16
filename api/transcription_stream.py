@@ -8,7 +8,8 @@ import json
 import logging
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
-
+from .database import extract_agent_name, save_transcription_record,get_or_create_agent
+import uuid
 import websockets
 
 from .config import SONIOX_API_KEY, SONIOX_WS_URL, SONIOX_RT_MODEL
@@ -242,7 +243,8 @@ async def stream_transcribe_audio(
             except Exception as e:
                 receive_error = e
                 logger.error(f"Error receiving responses: {e}")
-
+        full_transcript_of_both_speakers = ""
+        
         yield_queue = asyncio.Queue()
         
         # Start both tasks
@@ -273,7 +275,7 @@ async def stream_transcribe_audio(
     parts = [p for p in full_text_parts if p.strip()]
     full_transcript = sanitize_text("".join(parts)) if parts else ""
     speaker_segments = _build_speaker_segments_from_tokens(all_final_tokens, merge_threshold)
-
+    
     # If no segments (e.g. Soniox didn't return speaker/timing), create one so UI always has segment view
     if not speaker_segments and full_transcript:
         speaker_segments = [
@@ -288,10 +290,16 @@ async def stream_transcribe_audio(
 
     total_duration = max((s["end_time"] for s in speaker_segments), default=0.0)
     unique_speakers = set(s["speaker"] for s in speaker_segments)
-
+    name_val = extract_agent_name(full_transcript,audio_file_path.name)
+    logger.info("full_transcript: %s", full_transcript)
+    agent_name = name_val.get("agent_name",f"Agent_{uuid.uuid4().hex[:8]}")
+    client_name = name_val.get("client_name",f"Client_{uuid.uuid4().hex[:8]}")
     result = {
+        
         "event": "transcript_complete",
         "transcription": full_transcript,
+        "agent_name": agent_name,
+        "client_name": client_name,
         "speaker_segments": speaker_segments,
         "duration": round(total_duration, 2),
         "speaker_count": len(unique_speakers),
@@ -302,3 +310,23 @@ async def stream_transcribe_audio(
         },
     }
     yield result
+    agent_id=get_or_create_agent(agent_name)
+    save_transcription_record(
+
+        audio_filename=audio_file_path.name,
+        agent_id=agent_id,
+        transcription=full_transcript,
+        speaker_segments=speaker_segments,
+        duration_seconds=total_duration,
+        speaker_count=len(unique_speakers),
+        agent_name=agent_name,
+        client_name=client_name,
+        extraction_status="success",
+        model_name=SONIOX_RT_MODEL,
+        metadata=result.get("metadata",{}),
+    )
+
+    
+
+
+    

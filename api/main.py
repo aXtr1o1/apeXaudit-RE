@@ -20,10 +20,8 @@ from .database import extract_agent_name, save_full_pipeline_result
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
-from .central_dashboard import router as central_router, build_central_cache
-from .dashboard import router as dashboard_router, build_cache
-
-
+from .reporting import generate_report
+from .scoring_v2 import score_transcript_main
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -409,9 +407,14 @@ async def analyze_call_endpoint(
             result["lead_classification"] = None
 
         # ── Step 6: Extract agent name ─────────────────────────────────────
-        agent_name: Optional[str] = extract_agent_name(transcription_text)
+        name_payload = extract_agent_name(transcription_text, filename)
+        agent_name: Optional[str] = name_payload.get("agent_name")
         if agent_name:
-            logger.info("Agent name extracted: '%s'", agent_name)
+            logger.info(
+                "Agent name extracted: '%s' (client: '%s')",
+                agent_name,
+                name_payload.get("client_name"),
+            )
         else:
             logger.info("Agent name could not be extracted — call saved without agent link.")
 
