@@ -20,6 +20,9 @@ from .database import extract_agent_name, save_full_pipeline_result
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
+from .central_dashboard import router as central_router, build_central_cache
+from .dashboard import router as dashboard_router, build_cache
+
 
 # Configure logging
 logging.basicConfig(
@@ -36,25 +39,27 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup — build dashboard cache from existing Supabase data
     try:
-        from .dashboard import build_cache
-        loop = asyncio.get_event_loop()
+        # get_running_loop() is correct inside an async context (Python 3.10+)
+        # get_event_loop() is deprecated and raises DeprecationWarning / fails in 3.12
+        loop = asyncio.get_running_loop()
+
+        # Build both caches in background thread pool so startup is non-blocking
         loop.run_in_executor(None, build_cache)
-        logger.info("Dashboard cache build triggered on startup.")
+        loop.run_in_executor(None, build_central_cache)
+
+        logger.info("All dashboard caches triggered on startup.")
+
     except Exception as e:
-        logger.warning("Dashboard cache build on startup failed (non-fatal): %s", e)
+        logger.warning("Cache build failed (non-fatal): %s", e)
+
     yield
-    # Shutdown — nothing needed
 
 
 app = FastAPI(title="Audio Transcription and Review API", lifespan=lifespan)
 
-# Register dashboard router
-from .dashboard import router as dashboard_router
-app.include_router(dashboard_router)
-
-# CORS — allow all origins in development
+# CORS must be registered BEFORE routers — middleware added after routes
+# may not wrap those routes correctly, causing preflight failures from the frontend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -62,6 +67,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(central_router)
+app.include_router(dashboard_router)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -111,7 +119,8 @@ async def root():
             "report_and_score_stream": "/report-and-score-stream",
             "score":                   "/score-transcript",
             "export_report":           "/export-report/{call_id}",
-            "dashboard":               "/dashboard/overview",
+            "dashboard":               "/dashboard/central",
+            "dashboard_legacy":        "/dashboard/overview",
         },
     }
 
@@ -440,9 +449,10 @@ async def analyze_call_endpoint(
 
         # ── Step 9: Refresh dashboard cache ──────────────────────────────
         try:
-            from .dashboard import build_cache
-            loop = asyncio.get_event_loop()
-            loop.run_in_executor(None, build_cache)
+            from .central_dashboard import build_central_cache
+            _loop = asyncio.get_running_loop()
+            _loop.run_in_executor(None, build_central_cache)
+            _loop.run_in_executor(None, build_cache)
         except Exception:
             pass  # Non-fatal — cache will refresh on next TTL
 
