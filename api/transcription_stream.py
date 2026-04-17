@@ -290,42 +290,52 @@ async def stream_transcribe_audio(
 
     total_duration = max((s["end_time"] for s in speaker_segments), default=0.0)
     unique_speakers = set(s["speaker"] for s in speaker_segments)
-    name_val = extract_agent_name(full_transcript,audio_file_path.name)
+    name_val = extract_agent_name(full_transcript, audio_file_path.name)
     logger.info("full_transcript: %s", full_transcript)
-    agent_name = name_val.get("agent_name",f"Agent_{uuid.uuid4().hex[:8]}")
-    client_name = name_val.get("client_name",f"Client_{uuid.uuid4().hex[:8]}")
+    agent_name = name_val.get("agent_name", f"Agent_{uuid.uuid4().hex[:8]}")
+    client_name = name_val.get("client_name", f"Client_{uuid.uuid4().hex[:8]}")
+    metadata = {
+        "file_name": audio_file_path.name,
+        "file_size_mb": round(file_size / (1024 * 1024), 2),
+        "speakers": sorted(unique_speakers),
+    }
+
+    transcription_id: Optional[str] = None
+    try:
+        agent_id = get_or_create_agent(agent_name)
+        transcription_result = save_transcription_record(
+            audio_filename=audio_file_path.name,
+            agent_id=agent_id,
+            transcription=full_transcript,
+            speaker_segments=speaker_segments,
+            duration_seconds=total_duration,
+            speaker_count=len(unique_speakers),
+            agent_name=agent_name,
+            client_name=client_name,
+            extraction_status="success",
+            model_name=SONIOX_RT_MODEL,
+            metadata=metadata,
+        )
+        transcription_id = transcription_result.get("Transcription_Id")
+    except Exception as exc:
+        # Non-fatal: frontend should still receive transcript even if DB save fails.
+        logger.warning("Failed to persist transcription record: %s", exc)
+
     result = {
         
         "event": "transcript_complete",
+        "transcription_id": transcription_id,
         "transcription": full_transcript,
         "agent_name": agent_name,
         "client_name": client_name,
         "speaker_segments": speaker_segments,
         "duration": round(total_duration, 2),
         "speaker_count": len(unique_speakers),
-        "metadata": {
-            "file_name": audio_file_path.name,
-            "file_size_mb": round(file_size / (1024 * 1024), 2),
-            "speakers": sorted(unique_speakers),
-        },
+        "metadata": metadata,
     }
     yield result
-    agent_id=get_or_create_agent(agent_name)
-    save_transcription_record(
-
-        audio_filename=audio_file_path.name,
-        agent_id=agent_id,
-        transcription=full_transcript,
-        speaker_segments=speaker_segments,
-        duration_seconds=total_duration,
-        speaker_count=len(unique_speakers),
-        agent_name=agent_name,
-        client_name=client_name,
-        extraction_status="success",
-        model_name=SONIOX_RT_MODEL,
-        metadata=result.get("metadata",{}),
-    )
-
+    
+    
     
 
 

@@ -461,14 +461,21 @@ export default function App() {
         }
       },
       onTranscriptComplete: (data) => {
+        const agent = data.agent_name || '';
+        const client = data.client_name || '';
+        const hasNames = Boolean(agent || client);
+        setAgentName(agent);
+        setClientName(client);
+        setHasNames(hasNames);
         setTranscriptData({
+          transcription_id: data.transcription_id || null,
           transcription: data.transcription || '',
           speaker_segments: data.speaker_segments || [],
           duration: data.duration,
           speaker_count: data.speaker_count,
-          agent_name: setAgentName(data.agent_name || ''),
-          client_name: setClientName(data.client_name || ''),
-          has_names: setHasNames(data.agent_name || data.client_name || false),
+          agent_name: agent,
+          client_name: client,
+          has_names: hasNames,
           metadata: data.metadata,
         });
         setStreamingSegments([]);
@@ -495,8 +502,10 @@ export default function App() {
 
     await runReportAndScoreStream(
       {
+        transcription_id: transcriptData.transcription_id || null,
         transcription: transcriptData.transcription || '',
         speaker_segments: transcriptData.speaker_segments || [],
+        duration: transcriptData.duration,
       },
       {
         onScoreComplete: (data) => {

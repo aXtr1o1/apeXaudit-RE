@@ -1010,7 +1010,7 @@ def score_transcript_v2(
         logger.info(f"OpenAI response received, length: {len(result_text)}")
 
         scoring_results = json.loads(result_text)
-        print(scoring_results)
+        
         return scoring_results
 
     except json.JSONDecodeError as e:
@@ -1131,7 +1131,7 @@ def compile_final_report(
     }
 
 
-def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = None) -> Dict[str, Any]:
+def score_transcript_main(transcript_data: Dict[str, Any], rubric_path: str = None, transcription_id: str = None) -> Dict[str, Any]:
     """
     Main entry point for transcript scoring with version 2 system.
 
