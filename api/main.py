@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .call_analysis_pipeline import run_full_pipeline
-from .database import extract_agent_name, save_full_pipeline_result
+from .database import extract_agent_name, save_full_pipeline_result, save_scoring_result
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
@@ -524,7 +524,10 @@ async def dashboard_filter_failure_count(count: int):
         400: {"description": "Bad request — transcript body is empty"},
     },
 )
-async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
+async def report_and_score_stream_endpoint(
+    transcript_data: Dict[str, Any],
+    transcription_id: Optional[str] = None,
+):
     """
     Takes an already-transcribed call and streams report + scoring.
 
@@ -540,6 +543,7 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
     }
     """
     transcription = transcript_data.get("transcription", "").strip()
+    transcription_id = transcription_id or transcript_data.get("transcription_id")
     if not transcription:
         raise HTTPException(status_code=400, detail="Transcript is empty.")
 
@@ -561,9 +565,36 @@ async def report_and_score_stream_endpoint(transcript_data: Dict[str, Any]):
                 {
                     "transcription":    transcript_data.get("transcription", ""),
                     "speaker_segments": transcript_data.get("speaker_segments", []),
+                    "transcription_id": transcription_id,
                     "version":          "v2",
                 },
             )
+
+            if transcription_id:
+                duration_seconds = transcript_data.get("duration")
+                if duration_seconds is None:
+                    segs = transcript_data.get("speaker_segments", []) or []
+                    duration_seconds = max((s.get("end_time", 0) for s in segs), default=0)
+                try:
+                    save_resp = await asyncio.to_thread(
+                        save_scoring_result,
+                        transcription_id,
+                        score_result,
+                        duration_seconds,
+                    )
+                    score_result["db_save"] = save_resp
+                except Exception as save_exc:
+                    logger.warning("Failed to save scoring result for %s: %s", transcription_id, save_exc)
+                    score_result["db_save"] = {
+                        "status": "error",
+                        "message": "Failed to persist score data",
+                        "error": str(save_exc),
+                    }
+            else:
+                score_result["db_save"] = {
+                    "status": "skipped",
+                    "message": "transcription_id missing; scoring not persisted",
+                }
 
             agent_summary = (
                 (report_complete_payload or {})

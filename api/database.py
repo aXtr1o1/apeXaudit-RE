@@ -34,13 +34,6 @@ from supabase import Client, create_client
 from .config import SUPABASE_URL, SUPABASE_KEY, AZURE_KEY, AZURE_ENDPOINT, OPENAI_MODEL
 logger = logging.getLogger(__name__)
 from openai import OpenAI
-from dotenv import load_dotenv
-load_dotenv(override=True)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Config
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -647,39 +640,222 @@ def save_full_pipeline_result(
 
 
 def save_transcription_record(
-        audio_filename: str,
-        agent_id: str,
-        transcription: str,
-        speaker_segments: List[Dict[str, Any]],
-        duration_seconds: Optional[float],
-        speaker_count: Optional[int],
-        agent_name: str,
-        client_name: str,
-        extraction_status: str="success",
-        extraction_source: Optional[str]= "openai",
-        model_name: Optional[str]= None,
-        metadata: Optional[Dict[str, Any]]= None,) -> Dict:
-
-    db= get_supabase()
-    transcription_already_exists = db.table("call_transcriptions").select("id").eq("transcription", transcription).execute()
-    if transcription_already_exists.data:
-        logger.info("Transcription already exists for this call with ID: %s", transcription_already_exists.data[0]["id"])
-        return {"status": "success", "message": "Transcription already exists for this call with ID: %s", "Call_Seg_Id":transcription_already_exists.data[0]["id"]}
-    else:
-        row = {
-            "audio_filename": audio_filename,
-            "agent_id": agent_id,
-            "transcription": transcription,
-            "speaker_segments": speaker_segments,
-            "duration_seconds": duration_seconds,
-            "speaker_count": speaker_count,
-            "agent_name": agent_name,
-            "client_name": client_name,
-            "extraction_status": extraction_status,
-            "extraction_source": extraction_source,
-            "model_name": model_name,
-            "metadata": metadata,
+    audio_filename: str,
+    agent_id: Optional[str],
+    transcription: str,
+    speaker_segments: List[Dict[str, Any]],
+    duration_seconds: Optional[float],
+    speaker_count: Optional[int],
+    agent_name: str,
+    client_name: str,
+    extraction_status: str = "success",
+    extraction_source: Optional[str] = "openai",
+    model_name: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Persist transcription row and return stable transcription id."""
+    db = get_supabase()
+    existing = (
+        db.table("call_transcriptions")
+        .select("id")
+        .eq("transcription", transcription)
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        t_id = existing.data[0]["id"]
+        logger.info("Transcription already exists with ID: %s", t_id)
+        return {
+            "status": "success",
+            "message": "Transcription already exists",
+            "Transcription_Id": t_id,
         }
-        inserted_id = db.table("call_transcriptions").insert(row).execute()
-        logger.info("Transcription Record Saved Successfully with ID: %s", inserted_id)
-        return {"status": "success", "message": "Transcription record saved successfully","Call_Seg_Id":inserted_id}
+
+    row = {
+        "audio_filename": audio_filename,
+        "agent_id": agent_id,
+        "transcription": transcription,
+        "speaker_segments": speaker_segments or [],
+        "duration_seconds": duration_seconds,
+        "speaker_count": speaker_count,
+        "agent_name": agent_name,
+        "client_name": client_name,
+        "extraction_status": extraction_status,
+        "extraction_source": extraction_source,
+        "model_name": model_name,
+        "metadata": metadata or {},
+    }
+    resp = db.table("call_transcriptions").insert(row).execute()
+    t_id = resp.data[0]["id"]
+    logger.info("Transcription record saved with ID: %s", t_id)
+    return {
+        "status": "success",
+        "message": "Transcription record saved successfully",
+        "Transcription_Id": t_id,
+    }
+
+
+def save_call_score(call_id: str, score_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Upsert one summary score row per call."""
+    try:
+        db = get_supabase()
+        engagement = score_data.get("engagement_curve") or {}
+        row = {
+            "call_id": call_id,
+            "rubric_title": score_data.get("rubric_title"),
+            "total_points": score_data.get("total_points", 0),
+            "total_score": score_data.get("total_score", 0),
+            "max_score": score_data.get("total_points", 0),
+            "percentage": score_data.get("percentage", 0),
+            "scoring_version": score_data.get("version", "v2"),
+            "core_sentiment": engagement.get("core_sentiment"),
+            "engagement_summary": engagement.get("engagement_summary"),
+            "num_points": engagement.get("num_points"),
+        }
+        db.table("call_scores").upsert(row, on_conflict="call_id").execute()
+        return {"status": "success", "message": "Call score saved successfully"}
+    except Exception as e:
+        logger.error("Error saving call score: %s", e)
+        return {"status": "error", "message": "Error saving call score", "error": str(e)}
+
+
+def save_call_parameter_scores(
+    call_id: str,
+    criteria_scores: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Replace per-criterion rows and return inserted ids for notes linkage."""
+    try:
+        db = get_supabase()
+        db.table("call_parameter_scores").delete().eq("call_id", call_id).execute()
+
+        rows: List[Dict[str, Any]] = []
+        for c in criteria_scores or []:
+            rows.append(
+                {
+                    "call_id": call_id,
+                    "criterion_id": c.get("id"),
+                    "parameter_name": c.get("name") or c.get("parameter_name"),
+                    "score": c.get("score"),
+                    "max_points": c.get("max_points"),
+                    "criterion_percentage": c.get("percentage"),
+                    "is_na": bool(c.get("is_na", False)),
+                    "rationale": c.get("rationale"),
+                    "evidence": c.get("evidence", []),
+                    "validation_notes": c.get("validation_notes", {}),
+                }
+            )
+
+        if not rows:
+            logger.info("No call parameter scores to save for call_id: %s", call_id)
+            return {"status": "success", "message": "No call parameter scores to save", "rows": []}
+
+        resp = db.table("call_parameter_scores").insert(rows).execute()
+        logger.info("Saved %d call parameter scores for call_id: %s", len(resp.data or []), call_id)
+        return {"status": "success", "message": "Call parameter scores saved successfully", "rows": resp.data or []}
+    except Exception as e:
+        logger.error("Error saving call parameter scores: %s", e)
+        return {"status": "error", "message": "Error saving call parameter scores", "error": str(e), "rows": []}
+
+
+def save_call_parameter_validation_notes(inserted_rows: List[Dict[str, Any]], criteria_scores: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Persist validation notes in child table keyed by inserted parameter row id."""
+    try:
+        if not inserted_rows:
+            return {"status": "success", "message": "No inserted parameter rows", "count": 0}
+
+        db = get_supabase()
+        notes_rows: List[Dict[str, Any]] = []
+        for idx, row in enumerate(inserted_rows):
+            row_id = row.get("id")
+            criterion = criteria_scores[idx] if idx < len(criteria_scores) else {}
+            notes = criterion.get("validation_notes")
+
+            if isinstance(notes, dict):
+                for k, v in notes.items():
+                    notes_rows.append(
+                        {
+                            "parameter_score_id": row_id,
+                            "note_key": str(k),
+                            "note_value": "" if v is None else str(v),
+                        }
+                    )
+            elif notes is not None:
+                notes_rows.append(
+                    {
+                        "parameter_score_id": row_id,
+                        "note_key": "text",
+                        "note_value": str(notes),
+                    }
+                )
+
+        if not notes_rows:
+            return {"status": "success", "message": "No validation notes to save", "count": 0}
+
+        db.table("call_parameter_validation_notes").insert(notes_rows).execute()
+        return {"status": "success", "message": "Validation notes saved", "count": len(notes_rows)}
+    except Exception as e:
+        logger.error("Error saving call parameter validation notes: %s", e)
+        return {"status": "error", "message": "Error saving call parameter validation notes", "error": str(e), "count": 0}
+
+
+def save_call_engagement_curve(
+    call_id: str,
+    engagement_curve: Dict[str, Any],
+    duration_seconds: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Replace point-wise engagement curve rows for a call."""
+    try:
+        db = get_supabase()
+        db.table("call_engagement_curve").delete().eq("call_id", call_id).execute()
+
+        trace = engagement_curve.get("sentiment_trace") or []
+        num_points = max(len(trace), 0)
+        if num_points == 0:
+            return {"status": "success", "message": "No engagement points to save", "count": 0}
+
+        rows = []
+        for i, value in enumerate(trace):
+            if duration_seconds and num_points > 1:
+                t_sec = round((i / (num_points - 1)) * float(duration_seconds), 2)
+            else:
+                t_sec = float(i)
+            rows.append(
+                {
+                    "call_id": call_id,
+                    "t_sec": t_sec,
+                    "engagement": float(value),
+                }
+            )
+
+        db.table("call_engagement_curve").insert(rows).execute()
+        return {"status": "success", "message": "Engagement curve saved", "count": len(rows)}
+    except Exception as e:
+        logger.error("Error saving engagement curve: %s", e)
+        return {"status": "error", "message": "Error saving engagement curve", "error": str(e), "count": 0}
+
+def save_scoring_result(
+    call_id: str,
+    score_data: Dict[str, Any],
+    duration_seconds: Optional[float] = None,
+) -> Dict[str, Any]:
+    try:
+        criteria_scores = score_data.get("criteria_scores", [])
+        engagement_curve = score_data.get("engagement_curve") or {}
+
+        score_resp = save_call_score(call_id, score_data)
+        params_resp = save_call_parameter_scores(call_id, criteria_scores)
+        notes_resp = save_call_parameter_validation_notes(params_resp.get("rows", []), criteria_scores)
+        curve_resp = save_call_engagement_curve(call_id, engagement_curve, duration_seconds)
+
+        return {
+            "status": "success",
+            "message": "Scoring results saved successfully",
+            "call_score": score_resp,
+            "parameter_scores": params_resp,
+            "validation_notes": notes_resp,
+            "engagement_curve": curve_resp,
+        }
+    except Exception as e:
+        logger.error("Error saving scoring results: %s", e)
+        return {"status": "error", "message": "Error saving scoring results", "error": str(e)}
+
