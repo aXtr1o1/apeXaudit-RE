@@ -22,6 +22,8 @@ from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
 from .reporting import generate_report
 from .scoring_v2 import score_transcript_main
+from .central_dashboard import router as central_router, build_central_cache
+from .dashboard import router as dashboard_router, build_cache
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,

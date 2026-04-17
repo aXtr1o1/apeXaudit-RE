@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 # Set SONIOX_API_KEY in your environment or .env file.
 SONIOX_API_KEY = os.getenv("SONIOX_API_KEY")
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
+SUPABASE_KEY: str = os.getenv("SUPABASE_SERVICE_KEY", "")
 
 # Base URL for Soniox speech-to-text API.
 SONIOX_API_BASE_URL = os.getenv("SONIOX_API_BASE_URL", "https://api.soniox.com")
