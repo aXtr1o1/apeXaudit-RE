@@ -22,8 +22,9 @@ from .transcription import transcribe_audio
 from .transcription_stream import stream_transcribe_audio
 from .reporting import generate_report
 from .scoring_v2 import score_transcript_main
-from .central_dashboard import router as central_router, build_central_cache
-from .dashboard import router as dashboard_router, build_cache
+from .dashboard import router as central_router, build_central_cache, build_cache
+from .database import get_supabase
+dashboard_router = None  # no longer needed
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -69,7 +70,7 @@ app.add_middleware(
 )
 
 app.include_router(central_router)
-app.include_router(dashboard_router)
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -353,8 +354,7 @@ async def analyze_call_endpoint(
                     break
 
             if fatal_triggered:
-                result["report"]["agent_score"]["overall_score"]      = 0
-                result["report"]["agent_score"]["overall_grade"]       = "F"
+                
                 result["report"]["agent_score"]["fatal_error"]         = True
                 # Store the full structured breakdown — which of the 5 fatal errors fired,
                 # what the agent said, what the correct value was, and at what timestamp.
@@ -389,6 +389,18 @@ async def analyze_call_endpoint(
             logger.warning("Qualitative report generation failed (non-fatal): %s", report_exc)
             result["qualitative_report"] = None
 
+        # ── Step 6: Extract agent name ─────────────────────────────────────
+        name_payload = extract_agent_name(transcription_text, filename)
+        agent_name: Optional[str] = name_payload.get("agent_name")
+        if agent_name:
+            logger.info(
+                "Agent name extracted: '%s' (client: '%s')",
+                agent_name,
+                name_payload.get("client_name"),
+            )
+        else:
+            logger.info("Agent name could not be extracted — call saved without agent link.")
+
         # ── Step 5: Lead heat classification ──────────────────────────────
         try:
             from .lead_classification import classify_lead
@@ -408,17 +420,7 @@ async def analyze_call_endpoint(
             logger.warning("Lead classification failed (non-fatal): %s", lead_exc)
             result["lead_classification"] = None
 
-        # ── Step 6: Extract agent name ─────────────────────────────────────
-        name_payload = extract_agent_name(transcription_text, filename)
-        agent_name: Optional[str] = name_payload.get("agent_name")
-        if agent_name:
-            logger.info(
-                "Agent name extracted: '%s' (client: '%s')",
-                agent_name,
-                name_payload.get("client_name"),
-            )
-        else:
-            logger.info("Agent name could not be extracted — call saved without agent link.")
+        
 
         # ── Step 7: Save to Supabase ───────────────────────────────────────
         call_id: Optional[str] = None
@@ -433,9 +435,9 @@ async def analyze_call_endpoint(
             )
             logger.info("Saved to Supabase — call_id: %s", call_id)
         except Exception as db_exc:
-            logger.error("Supabase save failed for %s: %s", filename, db_exc)
-            logger.error("Supabase error type: %s", type(db_exc).__name__)
-            logger.error("Supabase error detail: %s", str(db_exc))
+            logger.exception("Supabase save failed for %s", filename)  # exception() prints full traceback
+            
+            
 
         # ── Step 8: Generate and upload PDF + Excel reports ────────────────
         try:
@@ -452,17 +454,8 @@ async def analyze_call_endpoint(
             result["pdf_url"]   = None
             result["excel_url"] = None
 
-        # ── Step 9: Refresh dashboard cache ──────────────────────────────
-        try:
-            from .central_dashboard import build_central_cache
-            _loop = asyncio.get_running_loop()
-            _loop.run_in_executor(None, build_central_cache)
-            _loop.run_in_executor(None, build_cache)
-        except Exception:
-            pass  # Non-fatal — cache will refresh on next TTL
-
-        result["call_id"] = call_id
-        return JSONResponse(content=result)
+        
+        
 
     except HTTPException:
         raise
@@ -696,7 +689,21 @@ async def export_report_endpoint(call_id: str):
         logger.exception("Export failed for call %s", call_id)
         raise HTTPException(status_code=500, detail="Export failed")
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Verify Supabase connection on startup — fail loud, not silent
+    try:
+        
+        db = get_supabase()
+        db.table("agents").select("id").limit(1).execute()
+        logger.info("✅ Supabase connection verified on startup.")
+    except Exception as e:
+        logger.error("❌ Supabase connection FAILED on startup: %s", e)
+        logger.error("Check SUPABASE_URL and SUPABASE_SERVICE_KEY in .env")
 
+
+
+    yield
 # ─────────────────────────────────────────────────────────────────────────────
 # Entrypoint
 # ─────────────────────────────────────────────────────────────────────────────

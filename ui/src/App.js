@@ -80,6 +80,28 @@ const transcribeAudio = async (file) => {
   }
 };
 
+// Silent background save to Supabase — runs parallel to streaming UI
+const saveToSupabase = async (file) => {
+  try {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const response = await fetch(`${API_BASE_URL}/analyze-call`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!response.ok) {
+      console.warn('[apeXaudit] Supabase save failed:', response.statusText);
+      return null;
+    }
+    const result = await response.json();
+    console.log('[apeXaudit] Saved to Supabase — call_id:', result.call_id);
+    return result;
+  } catch (err) {
+    console.warn('[apeXaudit] Supabase save error (non-fatal):', err.message);
+    return null;
+  }
+};
+
 const scoreTranscript = async (transcriptData) => {
   const response = await fetch(`${API_BASE_URL}/score-transcript`, {
     method: 'POST',
@@ -398,7 +420,11 @@ export default function App() {
     setReportScoreStatus('idle');
     setCompletedSteps([1]);
     setActiveStep(2);
-
+      saveToSupabase(file).then(result => {
+    if (result?.call_id) {
+      console.log('[apeXaudit] All tables saved — call_id:', result.call_id);
+    }
+  });
     runTranscribeStream(file, {
       onToken: (data) => {
         const tokens = data.tokens || [];

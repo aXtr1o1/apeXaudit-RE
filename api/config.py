@@ -3,10 +3,11 @@ Configuration settings for the API.
 """
 
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 import logging
 # Load environment variables
-load_dotenv(override=True)
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=True)
 logger = logging.getLogger(__name__)
 # Soniox API configuration (used for transcription throughout the system)
 # Set SONIOX_API_KEY in your environment or .env file.
@@ -33,3 +34,18 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Default to gpt-4o-min
 
 # For backward compatibility, also check OPENAI_API_KEY
 OPENAI_API_KEY = AZURE_KEY or os.getenv("OPENAI_API_KEY")
+# ─────────────────────────────────────────────────────────────────────────────
+# Config
+# ─────────────────────────────────────────────────────────────────────────────
+
+# "http"        → POST audio to REST endpoint
+# "integration" → call integration.analyze_audio_emotions() directly
+EMOTION_MODE: str = os.getenv("EMOTION_MODE", "http")
+
+EMOTION_ENDPOINT_URL: str = os.getenv(
+    "EMOTION_ENDPOINT_URL", "http://localhost:8001/analyze-emotion"
+)
+
+OPENAI_API_KEY: str  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY", "")
+OPENAI_BASE_URL: str = os.getenv("AZURE_ENDPOINT", "https://api.openai.com/v1")
+OPENAI_MODEL: str    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")

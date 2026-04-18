@@ -261,7 +261,9 @@ async def stream_transcribe_audio(
 
             # Get next yielded item or check if done
             try:
-                item = await asyncio.wait_for(yield_queue.get(), timeout=0.1)
+                item = await asyncio.wait_for(yield_queue.get(), timeout=5.0)
+                if item is None:
+                    break
                 yield item
             except asyncio.TimeoutError:
                 if send_task.done() and recv_task.done() and yield_queue.empty():

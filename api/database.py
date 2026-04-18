@@ -168,6 +168,7 @@ def extract_agent_name(transcription: str, audio_filename: str = "") -> Dict[str
         logger.warning("Agent and client name not found, falling back to UUID outer If condition: '%s', '%s'", f"Agent_{uuid.uuid4().hex[:8]}", f"Client_{uuid.uuid4().hex[:8]}")
         return {"agent_name": f"Agent_{uuid.uuid4().hex[:8]}", "client_name": f"Client_{uuid.uuid4().hex[:8]}"}
 
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Agent helpers
 # ─────────────────────────────────────────────────────────────────────────────
@@ -342,10 +343,27 @@ def save_analysis(
         "areas_of_improvement": json.dumps(agent_summary.get("areas_of_improvement", [])),
     }
 
-    response         = db.table("call_analysis").insert(row).execute()
-    analysis_id: str = response.data[0]["id"]
-    logger.info("Saved analysis → call_analysis.id = %s", analysis_id)
-    return analysis_id
+    last_exc = None
+    for attempt in range(2):
+        try:
+            response         = db.table("call_analysis").insert(row).execute()
+            analysis_id: str = response.data[0]["id"]
+            logger.info("Saved analysis → call_analysis.id = %s", analysis_id)
+            return analysis_id
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0 and "disconnected" in str(exc).lower():
+                logger.warning(
+                    "Supabase connection dropped saving call_analysis — "
+                    "reinitialising client and retrying..."
+                )
+                global _client
+                _client = None
+                db = get_supabase()
+            else:
+                break
+
+    raise last_exc
 
 
 def save_soft_skills(
@@ -561,6 +579,13 @@ def save_full_pipeline_result(
         agent_id: Optional[str] = None
         if resolved_name:
             agent_id = get_or_create_agent(str(resolved_name))
+            if agent_id is None:
+                logger.warning(
+                    "Agent '%s' not found in agents table for %s — "
+                    "call saved without agent link. Add agent manually in Supabase.",
+                    resolved_name,
+                    audio_filename,
+                )
         else:
             logger.warning(
                 "Could not determine agent name for %s — "
@@ -856,18 +881,61 @@ def save_call_engagement_curve(
         return {"status": "error", "message": "Error saving engagement curve", "error": str(e), "count": 0}
 
 def save_scoring_result(
-    call_id: str,
+    transcription_id: str,
     score_data: Dict[str, Any],
     duration_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     try:
+        db = get_supabase()
+
+        # ── Step 1: Get audio_filename from transcription ───────────────
+        tr_resp = (
+            db.table("call_transcriptions")
+            .select("audio_filename")
+            .eq("id", transcription_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not tr_resp.data:
+            raise ValueError(f"Transcription not found: {transcription_id}")
+
+        audio_fname = tr_resp.data[0].get("audio_filename")
+        if not audio_fname:
+            raise ValueError(f"Missing audio_filename for transcription_id={transcription_id}")
+
+        # ── Step 2: Resolve call_id ─────────────────────────────────────
+        call_resp = (
+            db.table("calls")
+            .select("id")
+            .eq("audio_filename", audio_fname)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+
+        if not call_resp.data:
+            raise ValueError(f"No call found for audio_filename={audio_fname}")
+
+        call_id = call_resp.data[0]["id"]
+
+        logger.info(
+            "Resolved call_id=%s from transcription_id=%s",
+            call_id, transcription_id
+        )
+
+        # ── Step 3: Save scoring ────────────────────────────────────────
         criteria_scores = score_data.get("criteria_scores", [])
         engagement_curve = score_data.get("engagement_curve") or {}
 
         score_resp = save_call_score(call_id, score_data)
         params_resp = save_call_parameter_scores(call_id, criteria_scores)
-        notes_resp = save_call_parameter_validation_notes(params_resp.get("rows", []), criteria_scores)
-        curve_resp = save_call_engagement_curve(call_id, engagement_curve, duration_seconds)
+        notes_resp = save_call_parameter_validation_notes(
+            params_resp.get("rows", []), criteria_scores
+        )
+        curve_resp = save_call_engagement_curve(
+            call_id, engagement_curve, duration_seconds
+        )
 
         return {
             "status": "success",
@@ -877,7 +945,9 @@ def save_scoring_result(
             "validation_notes": notes_resp,
             "engagement_curve": curve_resp,
         }
-    except Exception as e:
-        logger.error("Error saving scoring results: %s", e)
-        return {"status": "error", "message": "Error saving scoring results", "error": str(e)}
 
+    except Exception as e:
+        import traceback
+        logger.error("Error saving scoring results: %s", str(e))
+        logger.error(traceback.format_exc())
+        raise  # ← DO NOT silently return error

@@ -31,32 +31,17 @@ import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-
-from dotenv import load_dotenv
-load_dotenv(override=True)
-
 import requests
 from openai import OpenAI
 
 logger = logging.getLogger(__name__)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Config
-# ─────────────────────────────────────────────────────────────────────────────
-
-# "http"        → POST audio to REST endpoint
-# "integration" → call integration.analyze_audio_emotions() directly
-EMOTION_MODE: str = os.getenv("EMOTION_MODE", "http")
-
-EMOTION_ENDPOINT_URL: str = os.getenv(
-    "EMOTION_ENDPOINT_URL", "http://localhost:8001/analyze-emotion"
+from .config import (
+    EMOTION_MODE, EMOTION_ENDPOINT_URL,
+    OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL,
+    
 )
-
-OPENAI_API_KEY: str  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY", "")
-OPENAI_BASE_URL: str = os.getenv("AZURE_ENDPOINT", "https://api.openai.com/v1")
-OPENAI_MODEL: str    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
 # Emotion labels from the Whisper-based SER model (firdhokk)
 VALID_EMOTIONS: List[str]    = ["happy", "sad", "angry", "neutral", "disgust", "fearful", "surprised"]
 NEGATIVE_EMOTIONS: List[str] = ["angry", "sad", "fearful", "disgust"]
