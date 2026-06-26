@@ -195,8 +195,7 @@ async def analyze_call_endpoint(
     Flow:
         1. Transcribe via Soniox → speaker segments + timestamps
         2. run_full_pipeline():
-               - fetch emotions per segment via SageMaker (integration.py)
-               - align emotions to segments by timestamp overlap
+               - align emotions to segments (disabled/neutral)
                - tag segments: start / mid / close
                - OpenAI analysis: soft skills + stage summaries +
                  failure moments + emotional insights

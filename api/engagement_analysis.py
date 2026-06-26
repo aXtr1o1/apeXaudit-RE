@@ -5,17 +5,18 @@ Analyzes sentiment and engagement over time from transcript data.
 Generates sentiment trace data for visualization in the UI.
 """
 
+import os
 import logging
 from typing import Dict, Any, List, Optional
 from openai import OpenAI
-from .config import OPENAI_API_KEY, AZURE_ENDPOINT, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
-client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=AZURE_ENDPOINT
-    ) if OPENAI_API_KEY else None
+if OPENAI_API_KEY:
+    client = OpenAI(api_key=OPENAI_API_KEY)
+else:
+    client = None
 
 
 def analyze_sentiment_over_time(

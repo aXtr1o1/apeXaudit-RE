@@ -73,7 +73,7 @@ nano .env  # or use your preferred editor
 - `AZURE_ENDPOINT` - Your Azure OpenAI endpoint (if using Azure)
 
 **Optional Variables**:
-- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` - For SageMaker integration
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` - For AWS Bedrock usage
 - `ELEVENLABS_API_KEY` - For ElevenLabs TTS (if needed)
 
 ### 3. Build and Start Services

@@ -24,11 +24,7 @@ SONIOX_MODEL_ID = os.getenv("SONIOX_MODEL_ID", "stt-async-v3")
 SONIOX_WS_URL = os.getenv("SONIOX_WS_URL", "wss://stt-rt.soniox.com/transcribe-websocket")
 SONIOX_RT_MODEL = os.getenv("SONIOX_RT_MODEL", "stt-rt-v3")
 
-# Azure OpenAI API configuration
-AZURE_KEY = os.getenv("AZURE_KEY")
-AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT", "https://demo-kyc.openai.azure.com/openai/v1")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Default to gpt-4o-mini for cost efficiency
-
-# For backward compatibility, also check OPENAI_API_KEY
-OPENAI_API_KEY = AZURE_KEY or os.getenv("OPENAI_API_KEY")
+# OpenAI Configuration
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 

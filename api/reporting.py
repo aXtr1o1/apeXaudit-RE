@@ -15,9 +15,10 @@ import json
 import logging
 from typing import Dict, Any, Iterator
 
+import os
 from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL, AZURE_ENDPOINT
+from .config import OPENAI_API_KEY, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def _build_report_prompt(transcript_data: Dict[str, Any], score_data: Dict[str, 
     scores_text_lines = []
     for c in criteria_scores:
         scores_text_lines.append(
-            f"- {c.get('name', c.get('id'))} (ID: {c.get('id')}): "
+            f"- {c.get('name', c.get('id'))}: "
             f"Response={c.get('response')}, "
             f"Points={c.get('points_awarded')}/{c.get('max_points')}"
         )
@@ -141,7 +142,7 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     logger.info("Generating report from transcript and scores")
 
     if not OPENAI_API_KEY:
-        raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
+        raise ValueError("OPENAI_API_KEY environment variable is not set")
 
     transcript = transcript_data.get("transcription", "")
     if not transcript or not transcript.strip():
@@ -150,36 +151,21 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     if not score_data:
         raise ValueError("Score data is required for report generation")
 
-    # Use Azure OpenAI endpoint if configured
-    client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=AZURE_ENDPOINT
-    )
-
+    client = OpenAI(api_key=OPENAI_API_KEY)
     prompt = _build_report_prompt(transcript_data, score_data)
 
     try:
         response = client.chat.completions.create(
             model=OPENAI_MODEL,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an expert QA coach generating concise, structured summaries "
-                        "for a call review dashboard. Respond ONLY with a single JSON object "
-                        "matching the specified schema."
-                    ),
-                },
-                {"role": "user", "content": prompt},
+                {"role": "system", "content": "You are an expert QA coach generating concise, structured summaries for a call review dashboard. Respond ONLY with a single JSON object matching the specified schema."},
+                {"role": "user", "content": prompt}
             ],
-            temperature=0.2,
             response_format={"type": "json_object"},
+            temperature=0.2
         )
 
         content = response.choices[0].message.content
-
-        import json
-
         summaries = json.loads(content or "{}")
 
         # Minimal sanity fallback to avoid crashing UI
@@ -220,41 +206,38 @@ def generate_report_stream(
     then {"complete": report_dict} with the final parsed report (same shape as generate_report).
     """
     if not OPENAI_API_KEY:
-        raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
+        raise ValueError("OPENAI_API_KEY environment variable is not set")
     transcript = transcript_data.get("transcription", "")
     if not transcript or not transcript.strip():
         raise ValueError("Transcript is empty or missing for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=AZURE_ENDPOINT)
+    client = OpenAI(api_key=OPENAI_API_KEY)
     prompt = _build_report_prompt(transcript_data, score_data)
+    
     full_content = ""
 
     try:
-        stream = client.chat.completions.create(
+        response = client.chat.completions.create(
             model=OPENAI_MODEL,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an expert QA coach generating concise, structured summaries "
-                        "for a call review dashboard. Respond ONLY with a single JSON object "
-                        "matching the specified schema."
-                    ),
-                },
-                {"role": "user", "content": prompt},
+                {"role": "system", "content": "You are an expert QA coach generating concise, structured summaries for a call review dashboard. Respond ONLY with a single JSON object matching the specified schema."},
+                {"role": "user", "content": prompt}
             ],
+            response_format={"type": "json_object"},
             temperature=0.2,
-            stream=True,
+            stream=True
         )
-        for chunk in stream:
-            delta = (chunk.choices[0].delta.content or "") if chunk.choices else ""
-            if delta:
+        
+        for chunk in response:
+            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                delta = chunk.choices[0].delta.content
                 full_content += delta
                 yield {"chunk": delta}
 
         summaries = json.loads(full_content or "{}")
         if not isinstance(summaries, dict):
             summaries = {}
+            
         yield {
             "complete": {
                 "summaries": summaries,

@@ -13,17 +13,6 @@ Flow:
 
 Entry point:
     run_full_pipeline(segments, audio_path) -> Dict
-
-──────────────────────────────────────────────────────────────────────────────
-EMOTION ENDPOINT — HOW TO SWITCH
-──────────────────────────────────────────────────────────────────────────────
-Set env var EMOTION_MODE to control how emotions are fetched:
-
-    EMOTION_MODE=http          (default) POST audio file to EMOTION_ENDPOINT_URL
-    EMOTION_MODE=integration   import and call analyze_audio_emotions() from integration.py
-
-No other code changes needed when integration.py is ready.
-──────────────────────────────────────────────────────────────────────────────
 """
 
 import json
@@ -45,17 +34,7 @@ logger = logging.getLogger(__name__)
 # Config
 # ─────────────────────────────────────────────────────────────────────────────
 
-# "http"        → POST audio to REST endpoint
-# "integration" → call integration.analyze_audio_emotions() directly
-EMOTION_MODE: str = os.getenv("EMOTION_MODE", "http")
-
-EMOTION_ENDPOINT_URL: str = os.getenv(
-    "EMOTION_ENDPOINT_URL", "http://localhost:8001/analyze-emotion"
-)
-
-OPENAI_API_KEY: str  = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY", "")
-OPENAI_BASE_URL: str = os.getenv("AZURE_ENDPOINT", "https://api.openai.com/v1")
-OPENAI_MODEL: str    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+from .config import OPENAI_API_KEY, OPENAI_MODEL
 
 # Emotion labels from the Whisper-based SER model (firdhokk)
 VALID_EMOTIONS: List[str]    = ["happy", "sad", "angry", "neutral", "disgust", "fearful", "surprised"]
@@ -131,85 +110,22 @@ def _parse_emotion_response(data: Any) -> Dict[str, Any]:
     }
 
 
-def _fetch_via_http(audio_path: Path) -> Dict[str, Any]:
-    """POST the audio file to the REST emotion endpoint and return parsed response."""
-    with open(audio_path, "rb") as f:
-        response = requests.post(
-            EMOTION_ENDPOINT_URL,
-            files={"file": (audio_path.name, f, "audio/mpeg")},
-            timeout=120,
-        )
-    response.raise_for_status()
-    return _parse_emotion_response(response.json())
-
-
-def _fetch_via_integration(
-    audio_path: Path,
-    segments: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
-    """
-    Call integration.py directly — passes speaker segments for per-dialogue splitting.
-    """
-    from .integration import analyze_audio_emotions  # noqa: PLC0415
-    return _parse_emotion_response(analyze_audio_emotions(str(audio_path), segments))
-
-
 def _get_emotions_from_endpoint(
     audio_path: Path,
     segments: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Route to the correct emotion source based on EMOTION_MODE.
-
-    Always returns the full parsed emotion response dict:
-    {
-        "chunks":               List[Dict]   — segments for timestamp alignment
-        "dominant_emotion":     str
-        "emotion_distribution": Dict         — percentage per emotion
-        "emotion_durations":    Dict         — total seconds per emotion
-        "transitions":          List[Dict]   — emotional shift events
-        "summary":              str          — endpoint-generated summary
-    }
-    Returns an empty-safe dict on any failure so the pipeline always continues.
+    SageMaker Voice Tonality component removed per user request.
+    Returns an empty-safe dict so the pipeline continues without tonality data.
     """
     _empty: Dict[str, Any] = {
         "chunks": [], "dominant_emotion": "neutral",
         "emotion_distribution": {}, "emotion_durations": {},
         "transitions": [], "summary": "",
     }
-
-    if not audio_path.exists():
-        logger.error("Audio file not found: %s", audio_path)
-        return _empty
-
-    try:
-        if EMOTION_MODE == "integration":
-            logger.info("Emotion mode: integration.py direct call")
-            result = _fetch_via_integration(audio_path, segments)
-        else:
-            logger.info("Emotion mode: HTTP → %s", EMOTION_ENDPOINT_URL)
-            result = _fetch_via_http(audio_path)
-
-        logger.info(
-            "Emotion endpoint — %d chunks | dominant: %s | transitions: %d",
-            len(result["chunks"]),
-            result["dominant_emotion"],
-            len(result["transitions"]),
-        )
-        return result
-
-    except requests.exceptions.ConnectionError:
-        logger.warning("Emotion endpoint unreachable at %s.", EMOTION_ENDPOINT_URL)
-        return _empty
-    except requests.exceptions.Timeout:
-        logger.warning("Emotion endpoint timed out.")
-        return _empty
-    except ImportError:
-        logger.warning("integration.py not yet available — emotions will be skipped.")
-        return _empty
-    except Exception as exc:
-        logger.warning("Emotion endpoint error: %s", exc)
-        return _empty
+    
+    logger.info("Emotion mode: disabled (SageMaker component removed)")
+    return _empty
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -501,10 +417,7 @@ def _call_openai_analysis(
     emotion_response: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Send the enriched transcript + emotion context to OpenAI."""
-    if not OPENAI_API_KEY:
-        raise ValueError("OPENAI_API_KEY / AZURE_KEY is not set.")
-
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = OpenAI(api_key=OPENAI_API_KEY)
     prompt = _build_openai_prompt(staged_segments, emotion_response)
 
     logger.info("Sending %d segments to OpenAI (%s).", len(staged_segments), OPENAI_MODEL)
@@ -715,7 +628,7 @@ def run_full_pipeline(
     logger.info("CALL ANALYSIS PIPELINE — %d segments | %s", len(segments), audio_path.name)
     logger.info("=" * 65)
 
-    logger.info("[1/6] Fetching emotions (mode: %s)", EMOTION_MODE)
+    logger.info("[1/6] Fetching emotions")
     emotion_response = _get_emotions_from_endpoint(audio_path, segments)  # ← segments passed
 
     logger.info("[2/6] Aligning emotions to transcript segments")
