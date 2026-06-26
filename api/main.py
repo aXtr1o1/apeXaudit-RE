@@ -144,10 +144,14 @@ async def transcribe_audio_endpoint(
 @app.post("/transcribe-audio-stream")
 async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
     """
-    Streaming transcription via Soniox WebSocket.
+    Streaming transcription via Soniox REST async API.
+
+    Uses the async STT API (stt-async-v3) which handles full-length
+    pre-recorded files reliably.  The WebSocket RT API is designed for
+    live microphone input and truncates long files.
 
     SSE events:
-        transcript_token    → live token as Soniox recognises it
+        transcript_token    → progress message while Soniox processes
         transcript_complete → final transcript + all segments
         error               → something went wrong
     """
@@ -161,17 +165,33 @@ async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
 
     async def event_generator():
         try:
-            async for ev in stream_transcribe_audio(audio_path):
-                event_type = ev.get("event", "transcript_complete")
-                if event_type == "token":
-                    event_type = "transcript_token"
-                yield _sse_message(event_type, ev)
+            # Yield an initial progress message so the UI knows we're working
+            yield _sse_message(
+                "transcript_token",
+                {"tokens": [{"text": "Processing full high-fidelity transcription (might take 10-20 seconds)... "}]},
+            )
+
+            # transcribe_audio is an `async def` but runs synchronous
+            # requests internally (upload, poll, fetch).  Run it in a
+            # separate thread with its own event loop to avoid blocking.
+            def run_sync():
+                new_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(new_loop)
+                return new_loop.run_until_complete(transcribe_audio(audio_path))
+
+            result = await asyncio.to_thread(run_sync)
+            result["event"] = "transcript_complete"
+
+            yield _sse_message("transcript_complete", result)
         except Exception as exc:
             logger.exception("Transcribe stream error")
             yield _sse_message("error", {"message": str(exc)})
         finally:
-            if audio_path.exists():
-                audio_path.unlink()
+            try:
+                if audio_path.exists():
+                    audio_path.unlink()
+            except Exception:
+                pass
 
     return StreamingResponse(
         event_generator(),
