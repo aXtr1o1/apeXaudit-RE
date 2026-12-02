@@ -159,7 +159,7 @@ def extract_agent_name(transcription: str) -> Optional[str]:
                     },
                 ],
                 temperature=0.0,
-                max_tokens=10,
+                max_tokens=2048,
             )
             name = response.choices[0].message.content.strip().strip(".")
             if name and name.upper() != "UNKNOWN" and len(name) >= 2:
