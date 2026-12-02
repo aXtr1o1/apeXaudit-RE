@@ -1,47 +1,51 @@
+# Environment variables
 .env
+.env.local
 env.txt
 
-# Project knowledge extracted data files (generated from source files)
-fuel-docs/**/*_extracted_data.json
-fuel-docs/**/*_extracted_summary.txt
-fuel-docs/**/*_faq_data.json
-# Combined knowledge file is generated - can be gitignored or committed based on preference
-# fuel-docs/project_knowledge.json
+# Python virtual environments
+.venv/
+venv/
+env/
 
-# Temporary files
-fuel-docs/**/~$*
-*.tmp
-.tmp_audio/
-package-lock.json
-__pycache__/
-
-# Backup files
-*.bak
-*.backup
-*~
-
-# Python cache
+# Python cache files
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
 
+# Project knowledge extracted data files
+fuel-docs/**/*_extracted_data.json
+fuel-docs/**/*_extracted_summary.txt
+fuel-docs/**/*_faq_data.json
+
+# Combined knowledge file (optional)
+# fuel-docs/project_knowledge.json
+
+# Temporary files
+fuel-docs/**/~$*
+*.tmp
+.tmp_audio/
+
+# Backup files
+*.bak
+*.backup
+*~
+
 # IDE files
 .vscode/
 .idea/
 *.swp
 *.swo
-*~
 
 # OS files
 .DS_Store
 Thumbs.db
 
-# Node modules (UI)
-ui/node_modules/
+# Node modules
+node_modules/
 
-venv/
-.env
-__pycache__/
-*.pyc
+# Logs
+logs/
+*.log

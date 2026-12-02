@@ -5,17 +5,18 @@ Analyzes sentiment and engagement over time from transcript data.
 Generates sentiment trace data for visualization in the UI.
 """
 
+import os
 import logging
 from typing import Dict, Any, List, Optional
 from openai import OpenAI
-from .config import OPENAI_API_KEY, AZURE_ENDPOINT, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
-client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=AZURE_ENDPOINT
-    ) if OPENAI_API_KEY else None
+if OPENAI_API_KEY:
+    client = OpenAI(api_key=OPENAI_API_KEY)
+else:
+    client = None
 
 
 def analyze_sentiment_over_time(
@@ -206,12 +207,37 @@ Respond with ONLY a single integer between 0-100 representing the sentiment scor
                 {"role": "user", "content": prompt}
             ],
             temperature=0.3,
-            max_tokens=10
+            max_tokens=2048
         )
-        
-        score_text = response.choices[0].message.content.strip()
-        score = int(score_text) if score_text.isdigit() else 50
-        return max(0, min(100, score))
+
+        choice = response.choices[0]
+        content = choice.message.content
+
+        print(
+            f"[SENTIMENT WINDOW {window_index}] "
+            f"Finish reason: {choice.finish_reason} | "
+            f"Usage: {response.usage}"
+        )
+
+        if choice.finish_reason == "length":
+            raise ValueError("Sentiment completion token limit reached")
+
+        if not content or not content.strip():
+            raise ValueError("Empty sentiment response from model")
+
+        score_text = content.strip()
+
+        if not score_text.isdigit():
+            raise ValueError("Invalid sentiment score returned")
+
+        score = int(score_text)
+
+        if not 0 <= score <= 100:
+            raise ValueError("Sentiment score outside valid range")
+
+        print(f"[SENTIMENT WINDOW {window_index}] Score: {score}")
+
+        return score
     
     except Exception as e:
         logger.warning(f"Error in sentiment analysis for window {window_index}: {str(e)}")
@@ -326,4 +352,5 @@ def _generate_default_engagement_curve(num_points: int) -> Dict[str, Any]:
         "engagement_summary": "Engagement data is not available.",
         "num_points": num_points
     }
+
 

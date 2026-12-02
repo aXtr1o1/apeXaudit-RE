@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional
 import yaml
 
+import os
 from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL, AZURE_ENDPOINT
+from .config import OPENAI_API_KEY, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -909,12 +910,9 @@ def score_transcript_v2(
         Dictionary with parameter scores, evidence, and validation details
     """
     if not OPENAI_API_KEY:
-        raise ValueError("AZURE_KEY or OPENAI_API_KEY environment variable is not set")
+        raise ValueError("OPENAI_API_KEY environment variable is not set")
 
-    client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=AZURE_ENDPOINT
-    )
+    client = OpenAI(api_key=OPENAI_API_KEY)
 
     prompt = create_advanced_scoring_prompt(transcript, rubric, reckoner_data, faq_data, speaker_segments)
 
@@ -925,40 +923,75 @@ def score_transcript_v2(
         response = client.chat.completions.create(
             model=OPENAI_MODEL,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an expert call quality auditor specializing in real estate pre-sales calls. "
-                        "You evaluate transcripts with GRANULAR SCORING (0 to max points per parameter, or -1 for NA). "
-                        "CRITICAL REQUIREMENTS: "
-                        "1. **TIMESTAMPS ARE ABSOLUTELY MANDATORY** - EVERY piece of evidence MUST have exact timestamps [MM:SS - MM:SS]. "
-                        "2. Write VERY COMPREHENSIVE rationales (5-8+ sentences minimum per parameter). "
-                        "3. Include ALL relevant evidence pieces with exact timestamps, not just 1-2 examples. "
-                        "4. Use **BOLD MARKDOWN** (double asterisks) to emphasize key points, strengths, weaknesses, timestamps, and critical facts. "
-                        "5. Quote VERBATIM from transcript - use actual words spoken, not summaries. "
-                        "6. Explain thoroughly - don't just state findings, explain WHY and HOW they impact the score. "
-                        "7. Reference every evidence piece in the rationale with timestamps **[MM:SS - MM:SS]**. "
-                        "8. Analyze the ENTIRE transcript for context before scoring each parameter. "
-                        "9. Strictly validate project knowledge against provided Ready Reckoner data with exact values and timestamps. "
-                        "10. NEVER assume or hallucinate - every score is backed by explicit transcript evidence with verifiable timestamps. "
-                        "11. **NO EVIDENCE WITHOUT TIMESTAMP** - if you cannot find evidence with timestamp, do not claim it exists. "
-                        "12. **NA SCORING**: Use score=-1 EXTREMELY SPARINGLY when a parameter is genuinely not applicable. NA awards FULL points automatically. For Objection Handling, objections include ANY concerns/resistance (property, pricing, process, information gaps, redirections, frustration, skepticism, etc.) - mark as NA only if ZERO concerns of any kind throughout entire call. "
-                        "You respond ONLY with a single valid JSON object, no other text."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
+                {"role": "system", "content": (
+                    "You are an expert call quality auditor specializing in real estate pre-sales calls. "
+                    "You evaluate transcripts with GRANULAR SCORING (0 to max points per parameter, or -1 for NA). "
+                    "CRITICAL REQUIREMENTS: "
+                    "1. **TIMESTAMPS ARE ABSOLUTELY MANDATORY** - EVERY piece of evidence MUST have exact timestamps [MM:SS - MM:SS]. "
+                    "2. Write VERY COMPREHENSIVE rationales (5-8+ sentences minimum per parameter). "
+                    "3. Include ALL relevant evidence pieces with exact timestamps, not just 1-2 examples. "
+                    "4. Use **BOLD MARKDOWN** (double asterisks) to emphasize key points, strengths, weaknesses, timestamps, and critical facts. "
+                    "5. Quote VERBATIM from transcript - use actual words spoken, not summaries. "
+                    "6. Explain thoroughly - don't just state findings, explain WHY and HOW they impact the score. "
+                    "7. Reference every evidence piece in the rationale with timestamps **[MM:SS - MM:SS]**. "
+                    "8. Analyze the ENTIRE transcript for context before scoring each parameter. "
+                    "9. Strictly validate project knowledge against provided Ready Reckoner data with exact values and timestamps. "
+                    "10. NEVER assume or hallucinate - every score is backed by explicit transcript evidence with verifiable timestamps. "
+                    "11. **NO EVIDENCE WITHOUT TIMESTAMP** - if you cannot find evidence with timestamp, do not claim it exists. "
+                    "12. **NA SCORING**: Use score=-1 EXTREMELY SPARINGLY when a parameter is genuinely not applicable. NA awards FULL points automatically. For Objection Handling, objections include ANY concerns/resistance (property, pricing, process, information gaps, redirections, frustration, skepticism, etc.) - mark as NA only if ZERO concerns of any kind throughout entire call. "
+                    "You respond ONLY with a single valid JSON object. "
+                    "Do not use Markdown code fences or triple backticks. "
+                    "Do not include explanations outside the JSON object. "
+                    "The response must begin with { and end with }."
+                )},
+                {"role": "user", "content": prompt}
             ],
             temperature=0.1,
-            response_format={"type": "json_object"}
+            max_tokens=16384
         )
 
-        result_text = response.choices[0].message.content
-        logger.info(f"OpenAI response received, length: {len(result_text)}")
+        choice = response.choices[0]
+        result_text = choice.message.content
 
+        print("[SCORING] Model:", response.model)
+        print("[SCORING] Finish reason:", choice.finish_reason)
+        print("[SCORING] Token usage:", response.usage)
+        print("[SCORING] Content available:", bool(result_text))
+
+        if choice.finish_reason == "length":
+            raise ValueError(
+                "Rubric scoring reached the completion token limit"
+            )
+
+        if not result_text or not result_text.strip():
+            raise ValueError(
+                f"Empty scoring response. "
+                f"Finish reason: {choice.finish_reason}"
+            )
+
+        logger.info(
+            f"OpenAI response received, length: {len(result_text)}"
+        )
+
+        # Remove Markdown code fences from model response
+        result_text = result_text.strip()
+
+        if result_text.startswith("```json"):
+            result_text = result_text[7:].strip()
+        elif result_text.startswith("```"):
+            result_text = result_text[3:].strip()
+
+        if result_text.endswith("```"):
+            result_text = result_text[:-3].strip()
+
+        # Parse the cleaned JSON response
         scoring_results = json.loads(result_text)
+
+        if not isinstance(scoring_results, dict):
+            raise ValueError("Scoring response must be a JSON object")
+
+        print("[SCORING] JSON parsing: SUCCESS")
+
         return scoring_results
 
     except json.JSONDecodeError as e:
