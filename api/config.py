@@ -8,19 +8,21 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv(override=True)
 
-# Soniox API configuration (used for transcription throughout the system)
-# Set SONIOX_API_KEY in your environment or .env file.
+# Amazon Transcribe & S3 configuration
+AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
+S3_BUCKET = os.getenv("S3_BUCKET", "axpxauditaudiofiles")
+TRANSCRIBE_LANGUAGE_CODE = os.getenv("TRANSCRIBE_LANGUAGE_CODE", "").strip()
+TRANSCRIBE_LANGUAGE_OPTIONS = [
+    lang.strip()
+    for lang in os.getenv("TRANSCRIBE_LANGUAGE_OPTIONS", "en-IN,ta-IN").split(",")
+    if lang.strip()
+]
+TRANSCRIBE_MAX_SPEAKERS = int(os.getenv("TRANSCRIBE_MAX_SPEAKERS", "2"))
+
+# Soniox API configuration (kept for legacy compatibility with transcription_stream.py)
 SONIOX_API_KEY = os.getenv("SONIOX_API_KEY")
-
-# Base URL for Soniox speech-to-text API.
 SONIOX_API_BASE_URL = os.getenv("SONIOX_API_BASE_URL", "https://api.soniox.com")
-
-# Default Soniox model to use for async STT.
-# "stt-async-v3" is Soniox's current recommended async model family.
 SONIOX_MODEL_ID = os.getenv("SONIOX_MODEL_ID", "stt-async-v3")
-
-# Real-time streaming (WebSocket) Soniox endpoint and model.
-# See: soniox.com/docs/stt/api-reference/websocket-api
 SONIOX_WS_URL = os.getenv("SONIOX_WS_URL", "wss://stt-rt.soniox.com/transcribe-websocket")
 SONIOX_RT_MODEL = os.getenv("SONIOX_RT_MODEL", "stt-rt-v3")
 
@@ -31,4 +33,3 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")  # Default to gpt-4o-min
 
 # For backward compatibility, also check OPENAI_API_KEY
 OPENAI_API_KEY = AZURE_KEY or os.getenv("OPENAI_API_KEY")
-
