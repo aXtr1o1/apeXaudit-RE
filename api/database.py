@@ -132,15 +132,13 @@ def extract_agent_name(transcription: str) -> Optional[str]:
 
     # ── Strategy 1: OpenAI extraction ─────────────────────────────────────
     try:
-        from openai import OpenAI
-        import os
-        from .config import OPENAI_API_KEY as api_key, OPENAI_BASE_URL as endpoint
-        model    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        from .config import OPENAI_API_KEY, OPENAI_MODEL
+        from .llm import get_client, strip_reasoning
 
-        if api_key:
-            client = OpenAI(api_key=api_key, base_url=endpoint)
+        if OPENAI_API_KEY:
+            client = get_client()
             response = client.chat.completions.create(
-                model=model,
+                model=OPENAI_MODEL,
                 messages=[
                     {
                         "role": "system",
@@ -160,7 +158,7 @@ def extract_agent_name(transcription: str) -> Optional[str]:
                 temperature=0.0,
                 max_tokens=2048,
             )
-            name = response.choices[0].message.content.strip().strip(".")
+            name = strip_reasoning(response.choices[0].message.content).strip(".")
             if name and name.upper() != "UNKNOWN" and len(name) >= 2:
                 logger.info("Extracted agent name via OpenAI: '%s'", name)
                 return name.title()

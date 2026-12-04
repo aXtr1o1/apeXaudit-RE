@@ -8,6 +8,7 @@ import logging
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .call_analysis_pipeline import run_full_pipeline
+from .config import OPENAI_BASE_URL, OPENAI_MODEL
 from .database import extract_agent_name, save_full_pipeline_result
 from .schemas import TranscriptionResponse
 from .transcription import transcribe_audio
@@ -27,6 +29,9 @@ logging.basicConfig(
     handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger(__name__)
+
+LLM_HOST = urlparse(OPENAI_BASE_URL).netloc
+logger.info("LLM endpoint: %s | model: %s", LLM_HOST, OPENAI_MODEL)
 
 app = FastAPI(title="Audio Transcription and Review API")
 
@@ -65,6 +70,7 @@ async def root():
     return {
         "message": "Audio Transcription and Review API",
         "version": "1.0.0",
+        "llm": {"host": LLM_HOST, "model": OPENAI_MODEL},
         "endpoints": {
             "transcribe":              "/transcribe-audio",
             "transcribe_stream":       "/transcribe-audio-stream",

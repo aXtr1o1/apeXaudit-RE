@@ -16,9 +16,9 @@ import logging
 from typing import Dict, Any, Iterator
 
 import os
-from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .llm import ReasoningStreamFilter, get_client, parse_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     if not score_data:
         raise ValueError("Score data is required for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = get_client()
     prompt = _build_report_prompt(transcript_data, score_data)
 
     try:
@@ -165,7 +165,7 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
         )
 
         content = response.choices[0].message.content
-        summaries = json.loads(content or "{}")
+        summaries = parse_json_object(content)
 
         # Minimal sanity fallback to avoid crashing UI
         if not isinstance(summaries, dict):
@@ -210,7 +210,7 @@ def generate_report_stream(
     if not transcript or not transcript.strip():
         raise ValueError("Transcript is empty or missing for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = get_client()
     prompt = _build_report_prompt(transcript_data, score_data)
     
     full_content = ""
@@ -226,13 +226,19 @@ def generate_report_stream(
             stream=True
         )
         
+        reasoning_filter = ReasoningStreamFilter()
         for chunk in response:
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                delta = chunk.choices[0].delta.content
-                full_content += delta
-                yield {"chunk": delta}
+                delta = reasoning_filter.feed(chunk.choices[0].delta.content)
+                if delta:
+                    full_content += delta
+                    yield {"chunk": delta}
+        tail = reasoning_filter.flush()
+        if tail:
+            full_content += tail
+            yield {"chunk": tail}
 
-        summaries = json.loads(full_content or "{}")
+        summaries = parse_json_object(full_content)
         if not isinstance(summaries, dict):
             summaries = {}
             

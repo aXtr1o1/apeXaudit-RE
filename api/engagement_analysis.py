@@ -8,13 +8,13 @@ Generates sentiment trace data for visualization in the UI.
 import os
 import logging
 from typing import Dict, Any, List, Optional
-from openai import OpenAI
-from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .llm import get_client, strip_reasoning
 
 logger = logging.getLogger(__name__)
 
 if OPENAI_API_KEY:
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = get_client()
 else:
     client = None
 
@@ -222,10 +222,10 @@ Respond with ONLY a single integer between 0-100 representing the sentiment scor
         if choice.finish_reason == "length":
             raise ValueError("Sentiment completion token limit reached")
 
-        if not content or not content.strip():
-            raise ValueError("Empty sentiment response from model")
+        score_text = strip_reasoning(content)
 
-        score_text = content.strip()
+        if not score_text:
+            raise ValueError("Empty sentiment response from model")
 
         if not score_text.isdigit():
             raise ValueError("Invalid sentiment score returned")

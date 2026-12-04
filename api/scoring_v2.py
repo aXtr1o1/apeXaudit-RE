@@ -18,9 +18,8 @@ from typing import Dict, Any, List, Optional
 import yaml
 
 import os
-from openai import OpenAI
-
-from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .llm import get_client, parse_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -912,7 +911,7 @@ def score_transcript_v2(
     if not OPENAI_API_KEY:
         raise ValueError("OPENAI_API_KEY environment variable is not set")
 
-    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = get_client()
 
     prompt = create_advanced_scoring_prompt(transcript, rubric, reckoner_data, faq_data, speaker_segments)
 
@@ -973,19 +972,7 @@ def score_transcript_v2(
             f"OpenAI response received, length: {len(result_text)}"
         )
 
-        # Remove Markdown code fences from model response
-        result_text = result_text.strip()
-
-        if result_text.startswith("```json"):
-            result_text = result_text[7:].strip()
-        elif result_text.startswith("```"):
-            result_text = result_text[3:].strip()
-
-        if result_text.endswith("```"):
-            result_text = result_text[:-3].strip()
-
-        # Parse the cleaned JSON response
-        scoring_results = json.loads(result_text)
+        scoring_results = parse_json_object(result_text)
 
         if not isinstance(scoring_results, dict):
             raise ValueError("Scoring response must be a JSON object")
