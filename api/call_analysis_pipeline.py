@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # Config
 # ─────────────────────────────────────────────────────────────────────────────
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
 
 # Emotion labels from the Whisper-based SER model (firdhokk)
 VALID_EMOTIONS: List[str]    = ["happy", "sad", "angry", "neutral", "disgust", "fearful", "surprised"]
@@ -410,7 +410,7 @@ def _call_openai_analysis(
     emotion_response: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Send the enriched transcript + emotion context to OpenAI."""
-    client = OpenAI(api_key=OPENAI_API_KEY)
+    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
     prompt = _build_openai_prompt(staged_segments, emotion_response)
 
     logger.info("Sending %d segments to OpenAI (%s).", len(staged_segments), OPENAI_MODEL)

@@ -18,7 +18,7 @@ from typing import Dict, Any, Iterator
 import os
 from openai import OpenAI
 
-from .config import OPENAI_API_KEY, OPENAI_MODEL
+from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def generate_report(transcript_data: Dict[str, Any], score_data: Dict[str, Any])
     if not score_data:
         raise ValueError("Score data is required for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY)
+    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
     prompt = _build_report_prompt(transcript_data, score_data)
 
     try:
@@ -210,7 +210,7 @@ def generate_report_stream(
     if not transcript or not transcript.strip():
         raise ValueError("Transcript is empty or missing for report generation")
 
-    client = OpenAI(api_key=OPENAI_API_KEY)
+    client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
     prompt = _build_report_prompt(transcript_data, score_data)
     
     full_content = ""
