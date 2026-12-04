@@ -3,13 +3,6 @@ Audio → Emotion → LLM Analysis Pipeline
 =========================================
 Full pipeline for AI-powered call audit system.
 
-Flow:
-    Soniox transcript segments + audio file
-        → emotion endpoint  →  {start, end, emotion} per chunk
-        → align emotions to transcript segments by timestamp overlap
-        → stage tagging (start / mid / close thirds)
-        → OpenAI structured analysis
-        → agent score + concise report
 
 Entry point:
     run_full_pipeline(segments, audio_path) -> Dict
@@ -180,10 +173,10 @@ def align_emotions_to_segments(
     emotion_response: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
     """
-    Attach emotion data to each Soniox segment by time-range overlap.
+    Attach emotion data to each  segment by time-range overlap.
 
     Args:
-        segments:         Soniox transcript segments.
+        segments:          transcript segments.
         emotion_response: Full parsed emotion response from _get_emotions_from_endpoint().
                           Uses emotion_response["chunks"] for alignment.
 
@@ -597,14 +590,14 @@ def run_full_pipeline(
     Main entry point. Runs all 6 steps in sequence.
 
         Step 1 — Fetch emotions (HTTP or integration.py, controlled by EMOTION_MODE)
-        Step 2 — Align emotion chunks to Soniox segments by timestamp overlap
+        Step 2 — Align emotion chunks to  segments by timestamp overlap
         Step 3 — Tag each segment with call stage (start / mid / close)
         Step 4 — OpenAI structured analysis (soft skills + stage summaries)
         Step 5 — Score agent (per-skill + weighted overall out of 100)
         Step 6 — Build and return the final report
 
     Args:
-        segments:   Soniox transcript segments.
+        segments:    transcript segments.
                     Required per segment: speaker, start_time, end_time, text
         audio_path: Original audio file forwarded to the emotion endpoint.
 

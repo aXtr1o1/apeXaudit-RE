@@ -33,8 +33,7 @@ if [ ! -f .env ]; then
     cp .env.example .env
     echo ""
     echo "⚠️  IMPORTANT: Please edit .env file and add your API keys:"
-    echo "   - SONIOX_API_KEY"
-    echo "   - AZURE_KEY or OPENAI_API_KEY"
+    echo "   - OPENAI_API_KEY"
     echo "   - AZURE_ENDPOINT (if using Azure)"
     echo ""
     echo "After editing .env, run this script again."

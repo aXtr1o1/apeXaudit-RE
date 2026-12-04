@@ -1,7 +1,7 @@
 """
 integration.py — SageMaker Emotion Detection (per-segment)
 ===========================================================
-Splits the audio file into per-dialogue chunks using Soniox speaker
+Splits the audio file into per-dialogue chunks using  speaker
 segment timestamps, sends each chunk individually to the SageMaker
 emotion detection endpoint, and returns a full emotion response in
 the shape expected by call_analysis_pipeline._parse_emotion_response().
@@ -132,7 +132,7 @@ def analyze_audio_emotions(
 
     Args:
         audio_path:       Path to the original audio file.
-        speaker_segments: List of Soniox segments — each must have
+        speaker_segments: List of  segments — each must have
                           start_time, end_time, speaker, text.
                           If None or empty, falls back to whole-file analysis.
 

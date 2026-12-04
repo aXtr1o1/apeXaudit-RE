@@ -404,7 +404,7 @@ export default function App() {
         const mapRef = streamingSpeakerMapRef.current;
         tokens.forEach((t) => {
           const id = t.speaker != null ? String(t.speaker) : 'UNKNOWN';
-          // Soniox may emit speaker "0" temporarily (unassigned). Do not treat it as a real speaker,
+          //  may emit speaker "0" temporarily (unassigned). Do not treat it as a real speaker,
           // otherwise numbering shifts and you can end up with Speaker 1 + Speaker 3.
           if (id === '0') return;
           if (id && !mapRef[id]) {
