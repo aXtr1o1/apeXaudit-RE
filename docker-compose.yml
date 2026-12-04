@@ -8,20 +8,10 @@ services:
       - "8000:8000"
     environment:
       # Load from .env file
-      - SONIOX_API_KEY=${SONIOX_API_KEY}
-      - SONIOX_API_BASE_URL=${SONIOX_API_BASE_URL:-https://api.soniox.com}
-      - SONIOX_MODEL_ID=${SONIOX_MODEL_ID:-stt-async-v3}
-      - SONIOX_WS_URL=${SONIOX_WS_URL:-wss://stt-rt.soniox.com/transcribe-websocket}
-      - SONIOX_RT_MODEL=${SONIOX_RT_MODEL:-stt-rt-v3}
-      - AZURE_KEY=${AZURE_KEY}
-      - AZURE_ENDPOINT=${AZURE_ENDPOINT}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - SAGEMAKER_SER_ENDPOINT_NAME=${SAGEMAKER_SER_ENDPOINT_NAME}
-      - SAGEMAKER_SER_BUCKET=${SAGEMAKER_SER_BUCKET}
-      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
     volumes:
       # Mount fuel-docs as read-only
       - ./fuel-docs:/app/fuel-docs:ro

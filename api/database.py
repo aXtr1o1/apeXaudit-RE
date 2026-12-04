@@ -134,7 +134,7 @@ def extract_agent_name(transcription: str) -> Optional[str]:
     try:
         from openai import OpenAI
         import os
-        api_key = os.getenv("AZURE_KEY") or os.getenv("OPENAI_API_KEY")
+        api_key = os.getenv("OPENAI_API_KEY")
         endpoint = os.getenv("AZURE_ENDPOINT")
         model    = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 

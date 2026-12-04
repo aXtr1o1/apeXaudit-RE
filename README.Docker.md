@@ -66,12 +66,6 @@ Edit `.env` and add your API keys:
 ```bash
 nano .env  # or use your preferred editor
 ```
-
-**Required Variables**:
-- `SONIOX_API_KEY` - Your Soniox API key for transcription
-- `AZURE_KEY` or `OPENAI_API_KEY` - OpenAI/Azure OpenAI key for scoring
-- `AZURE_ENDPOINT` - Your Azure OpenAI endpoint (if using Azure)
-
 **Optional Variables**:
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` - For SageMaker integration
 - `ELEVENLABS_API_KEY` - For ElevenLabs TTS (if needed)
@@ -215,7 +209,7 @@ docker-compose logs backend
 ```
 
 **Common causes**:
-- Invalid API keys (Soniox, OpenAI/Azure)
+- Invalid API keys (OpenAI/Azure)
 - Missing dependencies
 - Application crash on startup
 
@@ -294,8 +288,6 @@ docker-compose build
 
 1. **Environment Variables**: Use Docker secrets or external secrets manager
    ```bash
-   # Example with Docker secrets
-   docker secret create soniox_key /path/to/soniox_key.txt
    ```
 
 2. **CORS Configuration**: Update `api/main.py` to restrict origins

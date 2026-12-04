@@ -653,11 +653,11 @@
 #     segments: List[Dict[str, Any]]
 # ) -> Dict[str, Any]:
 #     """
-#     Main entry point. Takes raw Soniox transcript segments and returns
+#     Main entry point. Takes raw  transcript segments and returns
 #     a fully enriched behavioral analysis result.
 
 #     Args:
-#         segments: List of raw transcript segments from Soniox.
+#         segments: List of raw transcript segments from .
 #             Each segment must have: speaker, start_time, end_time, duration, text
 
 #     Returns:

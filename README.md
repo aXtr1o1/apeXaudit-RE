@@ -3,7 +3,7 @@
 This project is an end‑to‑end call‑review system for **in‑person / phone sales conversations**.  
 It provides:
 
-- **Real‑time transcription** (Tamil + English, with code‑mixing) using Soniox
+- **Real‑time transcription** (Tamil + English, with code‑mixing) using 
 - **Speaker diarization** (Agent vs Customer) with a clean, conversational transcript UI
 - **AI scoring** against a detailed real‑estate sales rubric
 - **Streaming qualitative report** (overall summary, agent overview, client summary, sentiment)
@@ -14,7 +14,7 @@ It provides:
 ## 1. Project structure
 
 - `api/` – FastAPI backend
-  - `transcription.py` – async Soniox transcription with diarization
+  - `transcription.py` – async  transcription with diarization
   - `transcription_stream.py` – real‑time WebSocket transcription
   - `scoring_v2.py` – advanced rubric‑based scoring and engagement curve
   - `reporting.py` – OpenAI/Azure‑OpenAI powered report + summaries (streaming)
@@ -28,7 +28,7 @@ It provides:
 
 - **Python**: 3.10+ (3.11 recommended)
 - **Node.js**: 18+ and **npm**
-- A **Soniox** account + API key for STT
+- A **** account + API key for STT
 - An **OpenAI** or **Azure OpenAI** key for scoring/reporting
 
 ---
@@ -51,17 +51,6 @@ pip install -r requirements.txt
 Create a `.env` file in the project root (there is already one in this repo – update values as needed) and set:
 
 ```env
-# Soniox
-SONIOX_API_KEY=your_soniox_key_here
-SONIOX_API_BASE_URL=https://api.soniox.com
-SONIOX_MODEL_ID=stt-async-v3
-SONIOX_WS_URL=wss://stt-rt.soniox.com/transcribe-websocket
-SONIOX_RT_MODEL=stt-rt-v3
-
-# OpenAI / Azure OpenAI (either AZURE_KEY or OPENAI_API_KEY)
-AZURE_KEY=your_azure_openai_key_here
-AZURE_ENDPOINT=https://your-azure-endpoint/openai/v1
-OPENAI_MODEL=gpt-4o-mini  # or other compatible chat model
 
 # Optional: fall back if not using Azure
 OPENAI_API_KEY=your_openai_key_here
@@ -164,7 +153,7 @@ npm run lint
 
 ## 7. Notes & limitations
 
-- STT quality, language choice, and diarization are ultimately controlled by **Soniox**; this project configures it for bilingual Tamil/English but cannot fully override the model’s behaviour.
+- STT quality, language choice, and diarization are ultimately controlled by ****; this project configures it for bilingual Tamil/English but cannot fully override the model’s behaviour.
 - Scoring and reporting depend on **OpenAI/Azure** models; keep model names up‑to‑date and keys secure.
 
 For production use, you should:

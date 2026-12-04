@@ -101,7 +101,7 @@ async def transcribe_audio_endpoint(
     file: UploadFile = File(...),
 ):
     """
-    Transcribe an audio file via Soniox.
+    Transcribe an audio file via .
     Returns the full transcript text plus speaker-wise segments with timestamps.
     No scoring or analysis — transcription only.
     """
@@ -144,14 +144,14 @@ async def transcribe_audio_endpoint(
 @app.post("/transcribe-audio-stream")
 async def transcribe_audio_stream_endpoint(file: UploadFile = File(...)):
     """
-    Streaming transcription via Soniox REST async API.
+    Streaming transcription via  REST async API.
 
     Uses the async STT API (stt-async-v3) which handles full-length
     pre-recorded files reliably.  The WebSocket RT API is designed for
     live microphone input and truncates long files.
 
     SSE events:
-        transcript_token    → progress message while Soniox processes
+        transcript_token    → progress message while  processes
         transcript_complete → final transcript + all segments
         error               → something went wrong
     """
@@ -213,7 +213,7 @@ async def analyze_call_endpoint(
     Full call analysis pipeline — single blocking response.
 
     Flow:
-        1. Transcribe via Soniox → speaker segments + timestamps
+        1. Transcribe via  → speaker segments + timestamps
         2. run_full_pipeline():
                - align emotions to segments (disabled/neutral)
                - tag segments: start / mid / close

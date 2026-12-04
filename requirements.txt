@@ -12,7 +12,6 @@ requests==2.32.3
 python-multipart==0.0.9
 librosa==0.10.2.post1
 soundfile==0.12.1
-websockets>=12.0
 sqlalchemy==2.0.32
 alembic==1.13.2
 psycopg2-binary==2.9.9
